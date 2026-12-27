@@ -8,7 +8,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-func TestGrantAllowsOneShortVoiceCall(t *testing.T) {
+func TestGrantAllowsOneShortCall(t *testing.T) {
 	signed, err := Grant("key", "secret", "room-1", "alice", "Alice")
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +24,7 @@ func TestGrantAllowsOneShortVoiceCall(t *testing.T) {
 	}
 	// The exact grant: anything more is a permission nobody asked for.
 	got, _ := json.Marshal(claims["video"])
-	want := `{"canPublish":true,"canPublishData":false,"canPublishSources":["microphone"],"canSubscribe":true,"room":"room-1","roomJoin":true}`
+	want := `{"canPublish":true,"canPublishData":false,"canPublishSources":["microphone","screen_share"],"canSubscribe":true,"room":"room-1","roomJoin":true}`
 	if string(got) != want {
 		t.Errorf("video grant = %s\nwant %s", got, want)
 	}

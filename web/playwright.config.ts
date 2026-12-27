@@ -4,6 +4,8 @@ import { defineConfig } from "@playwright/test";
 export const site = "http://localhost:18080";
 export const keys = { LIVEKIT_API_KEY: "e2e", LIVEKIT_API_SECRET: "only-for-tests-on-this-computer-0123456789" };
 
+export const documentTitle = "Letter to the building association";
+
 const livekit = `port: 17880
 bind_addresses: [127.0.0.1]
 rtc: { udp_port: 17882, tcp_port: 0, ips: { includes: [127.0.0.0/8] }, node_ip: 127.0.0.1, enable_loopback_candidate: true }
@@ -21,7 +23,14 @@ export default defineConfig({
     locale: "en-US",
     // Chrome's fake microphone beeps, so a test can measure what the other side receives.
     // The beeps do not go to the real speakers.
-    launchOptions: { args: ["--use-fake-device-for-media-stream", "--mute-audio"] },
+    // Chrome's picker cannot be operated by a test, so it chooses the tab with the document by itself.
+    launchOptions: {
+      args: [
+        "--use-fake-device-for-media-stream",
+        "--mute-audio",
+        `--auto-select-tab-capture-source-by-title=${documentTitle}`,
+      ],
+    },
   },
   webServer: [
     {

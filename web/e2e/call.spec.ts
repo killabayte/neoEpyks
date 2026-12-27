@@ -1,29 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { expect, test, type Browser, type Page } from "@playwright/test";
-import { keys, site } from "../playwright.config";
+import { expect, test, type Page } from "@playwright/test";
+import { button, everybodyLeaves, links, person } from "./people";
 
-function links(): string[] {
-  const out = execFileSync("../.bin/neod", ["test-links", "-url", site], { env: keys, encoding: "utf8" });
-  return out.trim().split("\n").map((line) => line.slice(line.indexOf("http")));
-}
-
-/** Opens a link in its own browser profile and keeps its peer connections for heard(). */
-async function person(browser: Browser, link: string, permissions = ["microphone"]): Promise<Page> {
-  const page = await (await browser.newContext({ permissions })).newPage();
-  await page.addInitScript(() => {
-    const all: RTCPeerConnection[] = ((window as any).connections = []);
-    window.RTCPeerConnection = class extends RTCPeerConnection {
-      constructor(...args: ConstructorParameters<typeof RTCPeerConnection>) {
-        super(...args);
-        all.push(this);
-      }
-    };
-  });
-  // Playwright prints the address of a failed page.goto, so the grant goes in separately.
-  await page.addInitScript((fragment) => history.replaceState(null, "", fragment), new URL(link).hash);
-  await page.goto("/");
-  return page;
-}
+test.afterEach(everybodyLeaves);
 
 /** The sound energy that arrives from the other side within two seconds. */
 async function heard(page: Page): Promise<number> {
@@ -41,8 +19,6 @@ async function heard(page: Page): Promise<number> {
   await page.waitForTimeout(2000);
   return (await energy()) - before;
 }
-
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 test("two people talk, mute and leave", async ({ browser }) => {
   const [first, second] = links();
