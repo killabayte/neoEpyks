@@ -32,5 +32,6 @@ Everything listens on this computer only, and the links work for 15 minutes. Thi
 - [docs/MVP.md](docs/MVP.md): what the MVP is and what it leaves out
 - [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md): the long-term design
 - [docs/research](docs/research): the research behind it
+- [web/mock](web/mock): a drawing of the main window that is being built, open the pages in a browser
 
 [MIT](LICENSE)

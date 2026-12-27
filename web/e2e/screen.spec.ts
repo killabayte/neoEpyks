@@ -212,19 +212,21 @@ test("a phone enlarges the document, moves it, turns and fits it again", async (
   await expect.poll(async () => (await view(bob)).whole).toBe(true);
 });
 
-test("full screen keeps the call going and ends with the document", async ({ browser }) => {
+test("full screen stays while a document comes and goes, and ends with the call", async ({ browser }) => {
   const [alice, bob] = await pair(browser);
   await openDocument(alice);
-  await show(alice);
   const full = () => bob.evaluate(() => document.fullscreenElement !== null);
 
   await button(bob, "Full screen").click();
   await expect.poll(full).toBe(true);
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  await bob.bringToFront();
   await button(bob, "Larger").click();
   await expect.poll(() => heard(bob)).toBeGreaterThan(0.0001);
   await button(bob, "Mute").click();
   await expect(button(bob, "Unmute")).toBeVisible();
-  await expect(button(bob, "Leave")).toBeVisible();
+  expect(await full()).toBe(true);
   await button(bob, "Exit full screen").click();
   await expect.poll(full).toBe(false);
 
@@ -233,5 +235,8 @@ test("full screen keeps the call going and ends with the document", async ({ bro
   await alice.bringToFront();
   await button(alice, "Stop showing").click();
   await expect(screen(bob)).toHaveCount(0);
+  expect(await full()).toBe(true);
+  await bob.bringToFront();
+  await button(bob, "Leave").click();
   await expect.poll(full).toBe(false);
 });
