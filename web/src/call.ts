@@ -28,7 +28,7 @@ export interface SharedScreen {
   video: MediaStreamTrack;
 }
 
-/** My own screen. Browsers on Android cannot capture one: "unsupported". */
+/** My own screen. "unsupported": this browser cannot capture one. */
 export type MyScreen = "off" | "on" | "failed" | "unsupported";
 
 export type CallView =
@@ -231,7 +231,7 @@ export class Call {
 
 const canCapture = navigator.mediaDevices?.getDisplayMedia !== undefined;
 
-/** The browser reports a closed picker and a refusal of the operating system under one name. */
+/** A closed picker and a refusal of the operating system have the same name; only the message of Chrome tells them apart. */
 function cancelled(error: unknown): boolean {
   return error instanceof DOMException && error.name === "NotAllowedError" && !error.message.includes("system");
 }

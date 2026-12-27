@@ -117,7 +117,7 @@ test("a closed picker changes nothing, a refusal of the system is explained", as
   await expect(screen(bob)).toHaveCount(0);
 });
 
-test("a window chosen after leaving is not captured", async ({ browser }) => {
+test("a window chosen after leaving is released at once", async ({ browser }) => {
   const [alice, bob] = await pair(browser);
   await openDocument(alice);
   await alice.evaluate(() => {
