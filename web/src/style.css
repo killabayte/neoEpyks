@@ -87,6 +87,7 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 
 /* Invitation and call outcomes */
 .welcome {
+  position: relative;
   --inset: max(20px, (100% - 35rem) / 2);
   min-height: 100vh;
   min-height: 100dvh;
@@ -130,6 +131,17 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 .entry button { min-height: 52px; font-size: 1.15rem; }
 .hint { display: flex; font-size: 1rem; }
 .entry .hint { margin-top: 1.1rem; }
+.entry input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin: .4rem 0 1.25rem;
+  padding: 11px 12px;
+  border: 1px solid #0089b8;
+  border-radius: 0;
+  background: white;
+}
+.entry input:focus { background: #e4f7fc; }
 .hint .icon, .privacy .icon { color: #0076a5; margin-top: .13em; }
 .privacy {
   display: flex;
@@ -167,11 +179,112 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 
 @media (max-height: 38rem) {
   .brand { padding-block: .4em; font-size: 1.5rem; }
+  .welcome .language { top: 0; }
   .greeting { margin-top: 1rem; font-size: 1rem; }
   .greeting .portrait { font-size: 1.4rem; }
   .greeting h1 { font-size: 1.55rem; }
   .entry, .entry .hint, .privacy { margin-top: .8rem; }
   .privacy { padding-top: .7rem; }
+}
+
+/* Main window */
+.messenger {
+  position: relative;
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: clamp(250px, 27vw, 282px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.contacts {
+  overflow: auto;
+  background: #f4fcfe;
+  border-right: 1px solid #dceff5;
+}
+
+.profile, .contact {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 8px 18px;
+}
+
+.profile {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-height: 90px;
+  color: white;
+  background: #007fae;
+  font-size: 1.125rem;
+}
+
+.profile .portrait { font-size: 1.5rem; background: white; }
+.contacts h2 {
+  position: relative;
+  padding: 1.35rem 18px 1rem;
+  margin-bottom: .6rem;
+  color: #006b93;
+  font-size: .9rem;
+  font-weight: 400;
+  text-transform: uppercase;
+  border-bottom: 1px solid #bcdbe6;
+}
+
+.contacts h2::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  left: 3.25rem;
+  width: 10px;
+  height: 10px;
+  border: solid #bcdbe6;
+  border-width: 1px 0 0 1px;
+  background: #f4fcfe;
+  transform: rotate(45deg);
+}
+
+.contact {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  line-height: 1.35;
+  color: inherit;
+  background: transparent;
+}
+
+.contact .portrait { font-size: 1.2rem; background: #aeddef; }
+.contacts li:nth-child(2) .portrait { color: #244478; background: #ccdff8; }
+.contacts li:nth-child(3) .portrait { color: #305163; background: #d7e8ef; }
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 1rem;
+  text-align: center;
+}
+.empty h1 { font-size: 1.7rem; color: #48606d; }
+
+/* On blue above the page or the list, on white beside it. */
+.language {
+  position: absolute;
+  z-index: 2;
+  top: 21px;
+  right: 6px;
+  padding: 0 .9rem;
+  background: transparent;
+}
+.messenger .language { color: #006b93; }
+.language:hover { text-decoration: underline; }
+
+@media (max-width: 740px), (orientation: landscape) and (max-height: 490px) {
+  .messenger { grid-template-columns: minmax(0, 1fr); }
+  .messenger .language { color: white; }
+  .profile { padding-right: 7rem; }
+  .empty { display: none; }
 }
 
 /* Voice call */

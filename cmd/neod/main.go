@@ -18,12 +18,19 @@ import (
 
 	"github.com/killabayte/neoEpyks/internal/media"
 	"github.com/killabayte/neoEpyks/internal/server"
+	"github.com/killabayte/neoEpyks/internal/store"
 	"github.com/killabayte/neoEpyks/web"
 )
 
 const usage = `usage:
-  neod serve [-listen ADDRESS] [-livekit URL]   run the server
-  neod test-links [-url URL]                    print two short-lived links to one test call
+  neod serve [-db FILE] [-listen ADDRESS] [-livekit URL]
+        run the server
+  neod invite [-db FILE] [-url URL] [-language en|ru] [-account ID]
+        print a link that lets one browser in, once, within seven days
+  neod revoke [-db FILE] [DEVICE...]
+        sign a browser out for good, or list everybody with their browsers
+  neod test-links [-url URL]
+        print two short-lived links to one test call
 
 LIVEKIT_API_KEY and LIVEKIT_API_SECRET must match the LiveKit server for test-links.
 `
@@ -39,6 +46,10 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		err = serve(os.Args[2:])
+	case "invite":
+		err = invite(os.Args[2:])
+	case "revoke":
+		err = revoke(os.Args[2:])
 	case "test-links":
 		err = testLinks(os.Args[2:])
 	default:
@@ -52,6 +63,7 @@ func main() {
 
 func serve(args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ExitOnError)
+	db := flags.String("db", defaultDB, "file with people and messages, created if missing")
 	listen := flags.String("listen", "127.0.0.1:8080", "address to listen on")
 	livekit := flags.String("livekit", "http://127.0.0.1:7880", "address of the LiveKit server")
 	flags.Parse(args)
@@ -60,9 +72,14 @@ func serve(args []string) error {
 	if err != nil || target.Host == "" {
 		return fmt.Errorf("-livekit %q is not a URL", *livekit)
 	}
+	household, err := store.Create(*db)
+	if err != nil {
+		return err
+	}
+	defer household.Close()
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           server.New(web.Files(), target),
+		Handler:           server.New(web.Files(), household, target),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -70,7 +87,7 @@ func serve(args []string) error {
 	defer stop()
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()
-	log.Printf("listening on http://%s", *listen)
+	log.Printf("listening on http://%s, people in %s", *listen, *db)
 
 	select {
 	case err := <-failed:

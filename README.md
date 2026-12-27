@@ -2,7 +2,7 @@
 
 An open-source family messenger in the spirit of the old Skype, on your own server: messages, calls and screen sharing for a small circle of people, with no phone number and no vendor account.
 
-**Status: the first steps of the [MVP](docs/MVP.md).** Two browsers on one computer can hold a voice call and read a document together that one of them shows. Chat and calls over the internet are the next [issues](https://github.com/killabayte/neoEpyks/milestone/1). It is not ready for family use.
+**Status: the first steps of the [MVP](docs/MVP.md).** People join through an invitation link and see each other in their contacts. Two browsers on one computer can hold a voice call and read a document together that one of them shows. Chat and calls over the internet are the next [issues](https://github.com/killabayte/neoEpyks/milestone/1). It is not ready for family use.
 
 > This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.
 
@@ -20,14 +20,33 @@ The first run builds the web client, `neod` and a pinned [LiveKit](https://githu
 
 The reader can enlarge the document with the buttons, with two fingers or with Ctrl and the wheel, move it with a finger, the mouse or the scroll bars, and fill the whole screen where the browser supports it.
 
-Everything listens on this computer only, and the links work for 15 minutes. This local trial has no HTTPS: the page, the links' access grants and the call signalling travel unencrypted inside your computer, only the sound and the shared screen themselves are encrypted. HTTPS comes with the first real server ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)).
+Everything listens on this computer only, and these links work for 15 minutes. This local trial has no HTTPS: the page, the links' access grants and the call signalling travel unencrypted inside your computer, only the sound and the shared screen themselves are encrypted. HTTPS comes with the first real server ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)).
+
+## Invite people
+
+While `make dev` runs, use a second terminal in this folder:
+
+```sh
+.bin/neod invite -language en
+```
+
+It prints a link that lets one browser in, once, within seven days. The person enters a name and is in. That browser stays signed in after a reload and after a restart of the server, and the same link goes on opening it. In a browser where nobody is signed in, a used link is refused when somebody tries to accept it.
+
+| Command | What it does |
+| --- | --- |
+| `neod invite` | Invites somebody new. `-language en` or `-language ru` chooses the first language of the pages, the person can change it. `-url` is the address of the server |
+| `neod invite -account ID` | Adds one more browser to somebody who is already in, or brings them back after they lost theirs |
+| `neod revoke` | Lists everybody with the IDs of their accounts and browsers |
+| `neod revoke DEVICE` | Signs that browser out for good |
+
+The people are kept in `neoepyks.db`, which `make dev` creates in this folder. The local trial is tested in Chrome. Without HTTPS some browsers, for example Safari, do not keep the session. People in the list cannot be written to or called yet, those are issues [7](https://github.com/killabayte/neoEpyks/issues/7) and [9](https://github.com/killabayte/neoEpyks/issues/9).
 
 ## Development
 
 | Command | What it does |
 | --- | --- |
 | `make test` | Type-checks and builds the client, then vets and tests the server |
-| `make e2e` | Two real Chrome profiles hold a call and read a shared document through a real LiveKit server |
+| `make e2e` | Real Chrome profiles accept invitations, hold a call and read a shared document through a real server and LiveKit |
 
 - [docs/MVP.md](docs/MVP.md): what the MVP is and what it leaves out
 - [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md): the long-term design

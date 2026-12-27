@@ -1,0 +1,46 @@
+export interface Person {
+  id: string;
+  name: string;
+}
+
+export interface Home {
+  me: Person;
+  people: Person[];
+}
+
+export interface Invitation {
+  token: string;
+  /** A further browser for somebody who is already known. */
+  device: boolean;
+}
+
+export type Visit = Home | "outside" | "signed-out" | "unreachable";
+
+/** What this browser may see. "outside": nobody was ever signed in here. "signed-out": that ended. */
+export async function visit(): Promise<Visit> {
+  try {
+    const response = await fetch("/api/home");
+    if (response.ok) return await response.json();
+    if (response.status === 401) return "outside";
+    if (response.status === 410) return "signed-out";
+  } catch {
+    // No connection.
+  }
+  return "unreachable";
+}
+
+// Drawn once per page and never stored here. If an answer gets lost, the server recognises the repeated request.
+const session = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+export async function accept(invitation: Invitation, name: string): Promise<"in" | "refused" | "name" | "unreachable"> {
+  try {
+    const body = JSON.stringify({ invite: invitation.token, session, name });
+    const { ok, status } = await fetch("/api/join", { method: "POST", body });
+    if (ok) return "in";
+    if (status === 410) return "refused";
+    if (status === 422) return "name";
+  } catch {
+    // No connection.
+  }
+  return "unreachable";
+}

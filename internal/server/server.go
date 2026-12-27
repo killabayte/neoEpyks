@@ -7,27 +7,38 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
+
+	"github.com/killabayte/neoEpyks/internal/store"
 )
 
 // The client loads nothing from other hosts and nobody may frame it.
 const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
 	"connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// New serves the web client and passes call signalling on to LiveKit.
-func New(client fs.FS, livekit *url.URL) http.Handler {
+// New serves the web client and the household, and passes call signalling on to LiveKit.
+func New(client fs.FS, household *store.Store, livekit *url.URL) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(client))
+	people := people{household}
+	mux.HandleFunc("POST /api/join", people.join)
+	mux.HandleFunc("GET /api/home", people.home)
 	// Exactly the signalling paths. LiveKit's administration API stays private.
 	signalling := signallingProxy(livekit)
 	for _, path := range []string{"/rtc", "/rtc/validate", "/rtc/v1", "/rtc/v1/validate"} {
 		mux.Handle("GET "+path, signalling)
 	}
-	return headers(mux)
+	// Other websites cannot act through a visitor's browser.
+	return headers(http.NewCrossOriginProtection().Handler(mux))
 }
 
 func signallingProxy(livekit *url.URL) http.Handler {
 	return &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(livekit) },
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(livekit)
+			// LiveKit needs only the grant. The session of the person stays here.
+			r.Out.Header.Del("Cookie")
+		},
 		// The request URL carries the grant, so it is never logged.
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			log.Print("LiveKit does not answer")
@@ -43,6 +54,9 @@ func headers(next http.Handler) http.Handler {
 		h.Set("Permissions-Policy", "microphone=(self), display-capture=(self), camera=(), geolocation=()")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

@@ -4,6 +4,9 @@ import { defineConfig } from "@playwright/test";
 export const site = "http://localhost:18080";
 export const keys = { LIVEKIT_API_KEY: "e2e", LIVEKIT_API_SECRET: "only-for-tests-on-this-computer-0123456789" };
 
+/** A new household for every run. */
+export const db = "../.bin/e2e/neoepyks.db";
+
 export const documentTitle = "Letter to the building association";
 
 const livekit = `port: 17880
@@ -38,6 +41,10 @@ export default defineConfig({
       env: { LIVEKIT_CONFIG: livekit, LIVEKIT_KEYS: `${keys.LIVEKIT_API_KEY}: ${keys.LIVEKIT_API_SECRET}` },
       url: "http://127.0.0.1:17880",
     },
-    { command: "../.bin/neod serve -listen 127.0.0.1:18080 -livekit http://127.0.0.1:17880", url: site },
+    {
+      command: `rm -rf ../.bin/e2e && mkdir ../.bin/e2e && ` +
+        `exec ../.bin/neod serve -db ${db} -listen 127.0.0.1:18080 -livekit http://127.0.0.1:17880`,
+      url: site,
+    },
   ],
 });

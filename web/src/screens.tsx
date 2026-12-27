@@ -20,7 +20,7 @@ export function Screen({ call, view }: { call: Call; view: CallView }) {
             <button onClick={join}><Icon name="phone" />{t.join}</button>
             <MicHint />
           </div>
-          <p class="privacy"><Icon name="info" />{t.privacy}</p>
+          <Privacy />
         </main>
       );
     case "joining":
@@ -113,24 +113,33 @@ export function Screen({ call, view }: { call: Call; view: CallView }) {
         </main>
       );
     case "problem": {
-      const [title, advice] = t.problems[view.problem];
       const retry = view.problem === "microphone" || view.problem === "network";
-      const icons = {
-        "no-link": "link", link: "link", microphone: "micOff", network: "network", elsewhere: "window",
-      } as const;
-      return (
-        <main class="welcome">
-          <div class="brand">neoEpyks</div>
-          <div class="greeting">
-            <div class="portrait"><Icon name={icons[view.problem]} /></div>
-            <h1>{title}</h1>
-            <p>{advice}</p>
-          </div>
-          {retry && <div class="entry"><button onClick={join}><Icon name="retry" />{t.retry}</button></div>}
-        </main>
-      );
+      return <ProblemPage problem={view.problem} retry={retry ? join : undefined} />;
     }
   }
+}
+
+export function ProblemPage({ problem, retry }: { problem: keyof typeof t.problems; retry?: () => void }) {
+  const [title, advice] = t.problems[problem];
+  const icons = {
+    "no-link": "link", link: "link", invitation: "link", microphone: "micOff", network: "network", server: "network",
+    elsewhere: "window", "signed-out": "link",
+  } as const;
+  return (
+    <main class="welcome">
+      <div class="brand">neoEpyks</div>
+      <div class="greeting">
+        <div class="portrait"><Icon name={icons[problem]} /></div>
+        <h1>{title}</h1>
+        <p>{advice}</p>
+      </div>
+      {retry && <div class="entry"><button onClick={retry}><Icon name="retry" />{t.retry}</button></div>}
+    </main>
+  );
+}
+
+export function Privacy() {
+  return <p class="privacy"><Icon name="info" />{t.privacy}</p>;
 }
 
 // The whole call goes full screen, so its controls stay at hand while documents come and go.
@@ -204,7 +213,7 @@ function MicHint() {
   return <p class="hint"><Icon name="mic" />{t.allowMicrophone}</p>;
 }
 
-function initials(name: string) {
+export function initials(name: string) {
   return name.trim().split(/\s+/)
     .filter((_, i, words) => i === 0 || i === words.length - 1)
     .map((word) => Array.from(word)[0]).join("").toUpperCase();
@@ -261,7 +270,7 @@ const paths = {
   retry: "M3 4v6h6M3.3 10a9 9 0 1 1 1 6.5",
 };
 
-function Icon({ name }: { name: keyof typeof paths }) {
+export function Icon({ name }: { name: keyof typeof paths }) {
   const solid = name === "phone" || name === "hangUp" || name === "stop" || name === "person";
   return (
     <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill={solid ? "currentColor" : "none"}

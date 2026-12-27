@@ -1,34 +1,19 @@
-/* Main window drawings for issues 6–9 */
-.messenger, .call-chat {
+/* What the drawings for issues 7 to 9 add to style.css */
+.call-chat {
   height: 100vh;
   height: 100dvh;
   display: grid;
-  grid-template-columns: clamp(250px, 27vw, 282px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 
-.contacts {
-  overflow: auto;
-  background: #f4fcfe;
-  border-right: 1px solid #dceff5;
-}
-
-.profile, .contact, .peer {
+.peer {
   display: flex;
   align-items: center;
   gap: 1rem;
   padding: 8px 18px;
 }
 
-.profile {
-  min-height: 90px;
-  color: white;
-  background: #007fae;
-  font-size: 1.125rem;
-}
-
-.profile .portrait, .peer .portrait { font-size: 1.5rem; }
-.profile .portrait { background: white; }
+.peer .portrait { font-size: 1.5rem; }
 .contacts small, .peer p { display: block; font-size: .865rem; }
 .presence {
   display: inline-block;
@@ -47,42 +32,6 @@
   outline: 2px solid white;
 }
 .offline { border: 2px solid #59727c; background: white; }
-.contacts h2 {
-  position: relative;
-  padding: 1.35rem 18px 1rem;
-  margin-bottom: .6rem;
-  color: #006b93;
-  font-size: .9rem;
-  font-weight: 400;
-  text-transform: uppercase;
-  border-bottom: 1px solid #bcdbe6;
-}
-
-.contacts h2::after {
-  content: "";
-  position: absolute;
-  bottom: -6px;
-  left: 3.25rem;
-  width: 10px;
-  height: 10px;
-  border: solid #bcdbe6;
-  border-width: 1px 0 0 1px;
-  background: #f4fcfe;
-  transform: rotate(45deg);
-}
-
-.contact {
-  width: 100%;
-  justify-content: flex-start;
-  text-align: left;
-  line-height: 1.35;
-  color: inherit;
-  background: transparent;
-}
-
-.contact .portrait { font-size: 1.2rem; background: #aeddef; }
-.contacts li:nth-child(2) .portrait { color: #244478; background: #ccdff8; }
-.contacts li:nth-child(3) .portrait { color: #305163; background: #d7e8ef; }
 .contact small { color: #48606d; }
 .contact[aria-current] { background: #c7ecfc; font-weight: 500; }
 .contact:focus-visible, .history:focus-visible { outline-offset: -3px; }
@@ -92,17 +41,7 @@
   .round.answer:hover .icon { background: #00732b; }
 }
 
-.empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1rem;
-  padding: 1rem;
-  text-align: center;
-}
 .empty svg { width: 112px; color: #00aff0; }
-.empty h1 { font-size: 1.7rem; color: #48606d; }
 
 .thread {
   min-width: 0;
@@ -173,7 +112,7 @@
   padding-block: .75rem 1.5rem;
   padding-left: calc(var(--side) + 50px);
 }
-.composer textarea, .entry input {
+.composer textarea {
   display: block;
   width: 100%;
   min-width: 0;
@@ -186,8 +125,7 @@
 }
 .composer textarea { resize: none; }
 .composer textarea::placeholder { color: #486b7b; opacity: 1; }
-.composer textarea:focus, .entry input:focus { background: #e4f7fc; }
-.entry input { margin: .4rem 0 1.25rem; }
+.composer textarea:focus { background: #e4f7fc; }
 button.answer .icon { background: #008e36; border-color: transparent; }
 .call-chat { grid-template-columns: minmax(0, 1fr) clamp(340px, 32vw, 450px); }
 
@@ -204,8 +142,8 @@ button.answer .icon { background: #008e36; border-color: transparent; }
 }
 
 @media (max-width: 740px), (orientation: landscape) and (max-height: 490px) {
-  .messenger, .call-chat { grid-template-columns: minmax(0, 1fr); }
-  .empty, .selected .contacts, .call-chat .thread { display: none; }
+  .call-chat { grid-template-columns: minmax(0, 1fr); }
+  .selected .contacts, .call-chat .thread { display: none; }
   .peer .back { display: inline-grid; }
   .peer { padding: 6px 8px; gap: .6rem; min-height: 68px; }
   .peer .portrait { font-size: 1.2rem; }

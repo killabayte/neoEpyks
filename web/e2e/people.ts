@@ -1,11 +1,15 @@
 import { execFileSync } from "node:child_process";
 import type { Browser, BrowserContextOptions, Page } from "@playwright/test";
-import { keys, site } from "../playwright.config";
+import { db, keys, site } from "../playwright.config";
 
 export function links(): string[] {
   const out = execFileSync("../.bin/neod", ["test-links", "-url", site], { env: keys, encoding: "utf8" });
   return out.trim().split("\n").map((line) => line.slice(line.indexOf("http")));
 }
+
+/** Runs a command of the operator. */
+export const neod = (...args: string[]) => execFileSync("../.bin/neod", args, { encoding: "utf8" }).trim();
+export const invite = (...options: string[]) => neod("invite", "-db", db, "-url", site, ...options);
 
 /** Opens a link in its own browser profile and keeps its peer connections for heard(). */
 export async function person(browser: Browser, link: string, options: BrowserContextOptions = {}): Promise<Page> {
