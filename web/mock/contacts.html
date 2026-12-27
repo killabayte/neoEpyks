@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Контакты — neoEpyks</title>
+  <link rel="stylesheet" href="../src/style.css">
+  <link rel="stylesheet" href="window.css">
+</head>
+<body>
+  <main class="messenger">
+    <aside class="contacts" aria-label="Контакты">
+      <header class="profile">
+        <span class="portrait" aria-hidden="true">П<svg class="presence" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 8 2.5 2.5L12 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <div>Пётр<small>В сети</small></div>
+      </header>
+      <h2>Контакты</h2>
+      <ul role="list">
+        <li>
+          <a class="contact" href="conversation.html">
+            <span class="portrait" aria-hidden="true">А<svg class="presence" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 8 2.5 2.5L12 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span>Анна<small>В сети</small></span>
+          </a>
+        </li>
+        <li>
+          <button class="contact" type="button">
+            <span class="portrait" aria-hidden="true">М<svg class="presence" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 8 2.5 2.5L12 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span>Мария<small>В сети</small></span>
+            <span class="unread" aria-label="2 непрочитанных сообщения">2</span>
+          </button>
+        </li>
+        <li>
+          <button class="contact" type="button">
+            <span class="portrait" aria-hidden="true">О<span class="presence offline" aria-hidden="true"></span></span>
+            <span>Олег<small>Не в сети</small></span>
+          </button>
+        </li>
+      </ul>
+    </aside>
+    <section class="empty">
+      <svg aria-hidden="true" viewBox="0 0 128 96" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round">
+        <path d="M56 59v9a7 7 0 0 0 7 7h30l16 13V75h6a7 7 0 0 0 7-7V37a7 7 0 0 0-7-7H86"/>
+        <path d="M13 7h66a7 7 0 0 1 7 7v38a7 7 0 0 1-7 7H36L17 73V59h-4a7 7 0 0 1-7-7V14a7 7 0 0 1 7-7Z"/>
+        <path d="M24 27h44M24 39h31"/>
+      </svg>
+      <h1>Выберите контакт</h1>
+    </section>
+  </main>
+</body>
+</html>

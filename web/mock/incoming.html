@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Входящий звонок — neoEpyks</title>
+  <link rel="stylesheet" href="../src/style.css">
+  <link rel="stylesheet" href="window.css">
+</head>
+<body>
+  <main class="call ringing">
+    <button type="button" class="round full" aria-label="Во весь экран" title="Во весь экран">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6m0-6-6.5 6.5M10 20H4v-6m0 6 6.5-6.5"/></svg>
+    </button>
+    <header class="call-info">
+      <h1>Анна</h1>
+      <p>Входящий звонок</p>
+    </header>
+    <div class="stage">
+      <ul class="people" role="list">
+        <li>
+          <div class="avatar" aria-hidden="true">А</div>
+          <div class="identity"><p class="name">Анна</p></div>
+        </li>
+      </ul>
+      <span class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <ul class="people" role="list">
+        <li class="self">
+          <div class="avatar" aria-hidden="true">П</div>
+          <div class="identity"><p class="name">Пётр <span>(вы)</span></p></div>
+        </li>
+      </ul>
+    </div>
+    <footer class="actions">
+      <button type="button" class="round answer" aria-label="Ответить" title="Ответить">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M6 2c1 0 1.5.5 1.9 1.4l1.5 3.8c.3.8.1 1.5-.5 2.1l-1.6 1.5a15 15 0 0 0 5.9 5.9l1.5-1.6c.6-.6 1.3-.8 2.1-.5l3.8 1.5c.9.4 1.4.9 1.4 1.9v1.5c0 1.4-1.1 2.5-2.5 2.5C10 22 2 14 2 4.5 2 3.1 3.1 2 4.5 2Z"/></svg>
+      </button>
+      <button type="button" class="round leave" aria-label="Отклонить" title="Отклонить">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M1 13C5 6 19 6 23 13c.6 1 .2 2.1-.8 2.5l-3.8 1.4c-1 .4-2-.2-2.2-1.2l-.5-2.6a13 13 0 0 0-7.4 0l-.5 2.6c-.2 1-1.2 1.6-2.2 1.2l-3.8-1.4C.8 15.1.4 14 1 13Z"/></svg>
+      </button>
+    </footer>
+  </main>
+</body>
+</html>
