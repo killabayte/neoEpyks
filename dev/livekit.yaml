@@ -1,0 +1,13 @@
+# LiveKit for one computer. Nothing outside this computer can reach it.
+port: 7880
+bind_addresses: [127.0.0.1]
+rtc:
+  udp_port: 7882
+  # Without this LiveKit also listens on every network interface over TCP.
+  tcp_port: 0
+  ips:
+    includes: [127.0.0.0/8]
+  node_ip: 127.0.0.1
+  enable_loopback_candidate: true
+logging:
+  level: warn
