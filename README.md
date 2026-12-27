@@ -18,7 +18,7 @@ The first run builds the web client, `neod` and a pinned [LiveKit](https://githu
 
 **Show my screen** opens the browser's own picker: choose the window with the document. On macOS the system may first ask you to allow the browser to record the screen. A browser without screen capture, today for example Chrome on Android, can only watch ([browser support](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia#browser_compatibility)).
 
-The reader can enlarge the document with the buttons, with two fingers or with Ctrl and the wheel, move it with a finger, the mouse or the scroll bars, and fill the whole screen.
+The reader can enlarge the document with the buttons, with two fingers or with Ctrl and the wheel, move it with a finger, the mouse or the scroll bars, and fill the whole screen where the browser supports it.
 
 Everything listens on this computer only, and the links work for 15 minutes. This local trial has no HTTPS: the page, the links' access grants and the call signalling travel unencrypted inside your computer, only the sound and the shared screen themselves are encrypted. HTTPS comes with the first real server ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)).
 

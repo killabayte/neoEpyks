@@ -54,7 +54,7 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
   const measure = () => video.style.setProperty("--ratio", String(video.videoWidth / video.videoHeight));
   video.addEventListener("resize", measure, on);
 
-  // Turning a phone or going full screen keeps the place and the size of the letters.
+  // Turning a phone or going full screen keeps the place and the size of the letters, as far as the limits allow.
   // The browser may already have scrolled to fit the new shape; that is not what the person chose.
   frame.addEventListener("scroll", () => size() === shape && remember(), on);
   const turned = new ResizeObserver(() => {
@@ -89,8 +89,9 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
   };
   frame.addEventListener("touchstart", begin, on);
   frame.addEventListener("touchend", begin, on);
+  frame.addEventListener("touchcancel", begin, on);
   frame.addEventListener("touchmove", (event) => {
-    if (!pinch) return;
+    if (!pinch || event.touches.length !== 2) return;
     event.preventDefault();
     const { distance, x, y } = fingers(event);
     place((pinch.factor * distance) / pinch.distance, pinch.point, x, y);
@@ -104,7 +105,9 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
     frame.setPointerCapture(event.pointerId);
   }, on);
   frame.addEventListener("pointermove", (event) => {
-    if (frame.hasPointerCapture(event.pointerId)) place(factor, held, event.clientX, event.clientY);
+    // The browser captures fingers by itself; they scroll.
+    if (event.pointerType !== "mouse" || !frame.hasPointerCapture(event.pointerId)) return;
+    place(factor, held, event.clientX, event.clientY);
   }, on);
 
   return {
