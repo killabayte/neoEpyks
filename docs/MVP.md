@@ -25,10 +25,12 @@ Decided on 27 December 2026. [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) v1.1 stays the
 
 | System design v1.1 | MVP | Why, and when to look again |
 | --- | --- | --- |
-| End-to-end encryption is the only mode, from the first message | Encryption in transit only, and the client says so | MLS, identity keys, device lists and recovery would take months before the first family call. [Issue 19](https://github.com/killabayte/neoEpyks/issues/19) brings it back as one explicit cutover. History written before the cutover does not become confidential. |
+| End-to-end encryption is the only mode, from the first message | Encryption in transit only, and the client says so. The owner accepted this for family use on 27 December 2026 | MLS, identity keys, device lists and recovery would take months before the first family call. [Issue 19](https://github.com/killabayte/neoEpyks/issues/19) brings it back as one explicit cutover. History written before the cutover does not become confidential. |
 | An own TURN relay, then an own media server (SFU) on Pion | [LiveKit](https://github.com/livekit/livekit), self-hosted, Apache 2.0 | One media path for two people or fifteen from the first call. Look again only if LiveKit fails the family. |
 | One binary | Caddy, `neod` and LiveKit in one Docker Compose file | Three processes on one host, one installation. |
 | A shared Rust core in every client | Go on the server, TypeScript with Preact in the browser | The core exists for MLS and returns with it. |
+
+The interface speaks English and Russian and follows the browser.
 
 ## Privacy
 
