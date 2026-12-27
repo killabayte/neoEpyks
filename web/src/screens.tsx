@@ -268,10 +268,12 @@ const paths = {
   network: "M2 8a16 16 0 0 1 20 0M5.5 12a11 11 0 0 1 13 0M9 16a5 5 0 0 1 6 0m-3 4v.2",
   window: "M10 5H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-5M10 14 21 3m-7 0h7v7",
   retry: "M3 4v6h6M3.3 10a9 9 0 1 1 1 6.5",
+  back: "M20 12H4M11 5l-7 7 7 7",
+  send: "M2 3.2 22 12 2 20.8 4 14l11-2-11-2Z",
 };
 
 export function Icon({ name }: { name: keyof typeof paths }) {
-  const solid = name === "phone" || name === "hangUp" || name === "stop" || name === "person";
+  const solid = name === "phone" || name === "hangUp" || name === "stop" || name === "person" || name === "send";
   return (
     <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill={solid ? "currentColor" : "none"}
       stroke={solid ? "none" : "currentColor"} stroke-width={name === "voice" ? 2.8 : 2}

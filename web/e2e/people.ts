@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import type { Browser, BrowserContextOptions, Page } from "@playwright/test";
+import { expect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 import { db, keys, site } from "../playwright.config";
 
 export function links(): string[] {
@@ -10,6 +10,23 @@ export function links(): string[] {
 /** Runs a command of the operator. */
 export const neod = (...args: string[]) => execFileSync("../.bin/neod", args, { encoding: "utf8" }).trim();
 export const invite = (...options: string[]) => neod("invite", "-db", db, "-url", site, ...options);
+
+/** The line of `neod revoke` about a person with one device: name, account, device. */
+export const listed = (file: string, name: string) =>
+  neod("revoke", "-db", file).split("\n").map((line) => line.split(/\s+/)).find(([first]) => first === name)!;
+
+/** Accepts an invitation in a browser of its own. */
+export async function enter(browser: Browser, link: string, name: string): Promise<Page> {
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(link);
+  await page.getByLabel("Your name").fill(name);
+  await button(page, "Accept the invitation").click();
+  await expect(page.getByRole("heading", { name: `Welcome, ${name}!` })).toBeVisible();
+  return page;
+}
+
+/** What the page does by itself when a person returns to it. */
+export const look = (page: Page) => page.evaluate(() => void dispatchEvent(new Event("focus")));
 
 /** Opens a link in its own browser profile and keeps its peer connections for heard(). */
 export async function person(browser: Browser, link: string, options: BrowserContextOptions = {}): Promise<Page> {

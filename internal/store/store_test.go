@@ -50,7 +50,7 @@ func TestAnInvitationWorksOnce(t *testing.T) {
 	if p, err := s.Who("first"); err != nil || p.Name != "Anna" {
 		t.Errorf("Who = %+v, %v", p, err)
 	}
-	if others, err := s.Others(""); err != nil || len(others) != 1 {
+	if others, err := s.Contacts(""); err != nil || len(others) != 1 {
 		t.Errorf("people = %+v, %v", others, err)
 	}
 }
@@ -129,7 +129,7 @@ func TestAPersonLosesADeviceAndComesBack(t *testing.T) {
 		t.Errorf("a repeated request brought a revoked device back: %v", err)
 	}
 	peter, _ := s.Who("peter")
-	if others, _ := s.Others(peter.ID); len(others) != 0 {
+	if others, _ := s.Contacts(peter.ID); len(others) != 0 {
 		t.Errorf("Peter still sees %+v", others)
 	}
 	if list(); !devices["Anna"].Revoked {
@@ -139,10 +139,10 @@ func TestAPersonLosesADeviceAndComesBack(t *testing.T) {
 	if err := s.Join(invited(t, s, anna.ID), "tablet", ""); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := s.Who("tablet"); err != nil || again != anna {
+	if again, err := s.Who("tablet"); err != nil || again.Person != anna.Person {
 		t.Errorf("came back as %+v, %v, want %+v", again, err, anna)
 	}
-	if others, _ := s.Others(peter.ID); len(others) != 1 || others[0] != anna {
+	if others, _ := s.Contacts(peter.ID); len(others) != 1 || others[0].Person != anna.Person {
 		t.Errorf("Peter sees %+v", others)
 	}
 	if _, err := s.Invite("example.org", "nobody"); !errors.Is(err, ErrNoAccount) {

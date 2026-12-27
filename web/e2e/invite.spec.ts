@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { db } from "../playwright.config";
-import { button, everybodyLeaves, invite, neod } from "./people";
+import { button, enter, everybodyLeaves, invite, listed, look, neod } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -14,18 +14,6 @@ async function open(browser: Browser, link: string): Promise<Page> {
   await page.goto(link);
   return page;
 }
-
-async function enter(browser: Browser, link: string, name: string): Promise<Page> {
-  const page = await open(browser, link);
-  await page.getByLabel("Your name").fill(name);
-  await button(page, "Accept the invitation").click();
-  await expect(page.getByRole("heading", { name: `Welcome, ${name}!` })).toBeVisible();
-  return page;
-}
-
-/** The line of `neod revoke` about a person: name, account, device. */
-const listed = (file: string, name: string) =>
-  neod("revoke", "-db", file).split("\n").map((line) => line.split(/\s+/)).find(([first]) => first === name)!;
 
 const contact = (page: Page, name: string) => page.getByRole("listitem").filter({ hasText: name });
 
@@ -71,7 +59,7 @@ test("an invitation lets one browser in and keeps it", async ({ browser }) => {
     await expect(eve.getByRole("heading")).toHaveText("This link no longer works");
 
     neod("revoke", "-db", file, listed(file, "Anna")[2]!);
-    await anna.evaluate(() => dispatchEvent(new Event("focus")));
+    await look(anna);
     const signedOut = anna.getByRole("heading", { name: "You are signed out on this browser" });
     await expect(signedOut).toBeVisible();
     await anna.reload();
@@ -117,7 +105,7 @@ test("a second device belongs to the same person", async ({ browser }) => {
 
   // The phone is lost, Maria is not.
   neod("revoke", "-db", db, phone!);
-  await peter.evaluate(() => dispatchEvent(new Event("focus")));
+  await look(peter);
   await expect(contact(peter, "Maria")).toHaveCount(1);
 });
 

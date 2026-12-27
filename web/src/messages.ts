@@ -1,0 +1,171 @@
+import { random, type Contact } from "./household";
+
+/** A message in its place in the conversation. */
+export interface Event {
+  seq: number;
+  id: string;
+  /** Account of the sender. */
+  from: string;
+  version: number;
+  /** Only clients look inside. */
+  payload: string;
+  at: number;
+}
+
+/** "refused": the same request will never succeed. "unreachable": it may, later. */
+export type Failure = "refused" | "unreachable" | "signed-out";
+
+/** The device says for whom this page was opened. The server answers only as long as that is who is signed in. */
+export async function ask<T>(device: string, path: string, body?: unknown): Promise<T | Failure> {
+  try {
+    const post = body === undefined ? {} : { method: "POST", body: JSON.stringify(body) };
+    // Everything can be repeated, so a request that hangs must not hold up the next one.
+    const response = await fetch(path, { headers: { device }, signal: AbortSignal.timeout(15_000), ...post });
+    if (response.ok) return await response.json();
+    if ([401, 410].includes(response.status)) return "signed-out";
+    if (response.status < 500 && ![408, 425, 429].includes(response.status)) return "refused";
+  } catch {
+    // No connection.
+  }
+  return "unreachable";
+}
+
+/** What a person wrote, or undefined if a newer client sent something that this one cannot read. */
+export function textOf({ version, payload }: { version: number; payload: string }): string | undefined {
+  try {
+    const { text } = JSON.parse(payload);
+    if (version === 1 && typeof text === "string") return text;
+  } catch {
+    // Not for this version.
+  }
+  return undefined;
+}
+
+export interface Pending {
+  id: string;
+  /** Account of the other person. */
+  to: string;
+  /** The first message of a conversation starts it. */
+  room?: string;
+  version: number;
+  payload: string;
+  at: number;
+  account: string;
+  device: string;
+  /** Place in the conversation, once it is sent. */
+  seq?: number;
+  state: "pending" | "sent" | "refused";
+}
+
+/** Whether this event is that message. The ID alone does not say it: the server refuses an ID with other content. */
+export const isSame = (event: Event, message: Pending) => event.id === message.id && event.from === message.account &&
+  event.version === message.version && event.payload === message.payload;
+
+const prefix = "message:";
+
+/**
+ * Messages on their way to the server. Each has its own entry in the storage of the browser, so they survive a reload
+ * and a second tab does not disturb them. Whatever is sent twice arrives once, because the ID stays the same.
+ */
+export class Outbox {
+  /** The last attempt did not get through. */
+  stuck = false;
+  /** Half-written messages by person, gone with the page. */
+  readonly drafts = new Map<string, string>();
+  private sent: Pending[] = [];
+  private busy = false;
+  private timer = 0;
+
+  constructor(private account: string, private device: string, private changed: () => void, private arrived: () => void) {
+    for (const message of this.stored()) {
+      if (message.account !== account) localStorage.removeItem(prefix + message.id);
+      // The server would not recognise a repetition from another device. The person decides.
+      else if (message.device !== device) this.store({ ...message, state: "refused" });
+    }
+  }
+
+  /** The messages to a person that the history may not contain yet, the oldest first. */
+  to(person: Contact): Pending[] {
+    return [...this.sent, ...this.stored()].filter(({ to, account }) => to === person.id && account === this.account);
+  }
+
+  /** What the history contains has arrived, whatever became of the answer, and is no longer kept here. */
+  settle(person: Contact, history: Event[]): void {
+    const last = history.at(-1)?.seq ?? 0;
+    this.sent = this.sent.filter(({ to, seq }) => to !== person.id || seq! > last);
+    for (const message of this.to(person)) {
+      if (history.some((event) => isSame(event, message))) localStorage.removeItem(prefix + message.id);
+    }
+  }
+
+  write(person: Contact, text: string): void {
+    this.store({
+      id: random(16), to: person.id, room: person.room, version: 1, payload: JSON.stringify({ text }), at: Date.now(),
+      account: this.account, device: this.device, state: "pending",
+    });
+    this.changed();
+    void this.flush();
+  }
+
+  discard(id: string): void {
+    localStorage.removeItem(prefix + id);
+    this.changed();
+  }
+
+  /** Sends what waits, one after another, and tries again until everything is through. */
+  async flush(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    clearTimeout(this.timer);
+    let news = false;
+    for (;;) {
+      const message = this.stored().find(({ state, device }) => state === "pending" && device === this.device);
+      if (!message) break;
+      const answer = await this.send(message);
+      this.stuck = answer === "unreachable";
+      if (answer === "unreachable") {
+        this.timer = window.setTimeout(() => this.flush(), 5000);
+        break;
+      }
+      if (answer === "signed-out") {
+        news = true; // the window has to notice
+        break;
+      }
+      if (answer === "refused") {
+        // Unless somebody deleted it meanwhile, or signed in here instead.
+        if (localStorage.getItem(prefix + message.id)) this.store({ ...message, state: "refused" });
+      } else {
+        localStorage.removeItem(prefix + message.id);
+        this.sent.push({ ...message, at: answer.at, seq: answer.seq, state: "sent" });
+        news = true;
+      }
+      this.changed();
+    }
+    this.busy = false;
+    this.changed();
+    if (news) this.arrived();
+  }
+
+  stop(): void {
+    clearTimeout(this.timer);
+  }
+
+  private async send({ id, to, room, version, payload }: Pending): Promise<Event | Failure> {
+    if (!room) {
+      const direct = await ask<{ room: string }>(this.device, "/api/direct", { account: to });
+      if (typeof direct === "string") return direct;
+      room = direct.room;
+    }
+    return ask<Event>(this.device, `/api/rooms/${room}/events`, { id, version, payload });
+  }
+
+  private store(message: Pending): void {
+    localStorage.setItem(prefix + message.id, JSON.stringify(message));
+  }
+
+  private stored(): Pending[] {
+    return Object.keys(localStorage).filter((key) => key.startsWith(prefix))
+      .map((key) => JSON.parse(localStorage.getItem(key)!) as Pending)
+      .sort((a, b) => a.at - b.at);
+  }
+}

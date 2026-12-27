@@ -3,9 +3,16 @@ export interface Person {
   name: string;
 }
 
+export interface Contact extends Person {
+  /** The direct conversation, if there is one. */
+  room?: string;
+  unread: number;
+}
+
 export interface Home {
   me: Person;
-  people: Person[];
+  device: string;
+  people: Contact[];
 }
 
 export interface Invitation {
@@ -30,7 +37,7 @@ export async function visit(): Promise<Visit> {
 }
 
 // Drawn once per page and never stored here. If an answer gets lost, the server recognises the repeated request.
-const session = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+const session = random(32);
 
 export async function accept(invitation: Invitation, name: string): Promise<"in" | "refused" | "name" | "unreachable"> {
   try {
@@ -43,4 +50,8 @@ export async function accept(invitation: Invitation, name: string): Promise<"in"
     // No connection.
   }
   return "unreachable";
+}
+
+export function random(bytes: number): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

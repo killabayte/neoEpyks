@@ -42,7 +42,7 @@
       </footer>
     </section>
     <aside class="thread" aria-label="Сообщения">
-      <ol class="history" aria-label="Переписка" tabindex="0">
+      <div class="history" role="region" aria-label="Переписка" tabindex="0"><ol role="list">
         <li class="day">Сегодня</li>
         <li class="incoming" aria-label="Анна">
           <span class="portrait" aria-hidden="true">А</span>
@@ -82,7 +82,7 @@
           <p>Звонок начат</p>
           <time>10:38</time>
         </li>
-      </ol>
+      </ol></div>
       <div class="composer">
         <textarea rows="1" aria-label="Сообщение" placeholder="Введите сообщение"></textarea>
         <button type="button" class="round" aria-label="Отправить" title="Отправить">

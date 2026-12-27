@@ -22,7 +22,11 @@ func New(client fs.FS, household *store.Store, livekit *url.URL) http.Handler {
 	mux.Handle("GET /", http.FileServerFS(client))
 	people := people{household}
 	mux.HandleFunc("POST /api/join", people.join)
-	mux.HandleFunc("GET /api/home", people.home)
+	mux.HandleFunc("GET /api/home", people.signedIn(people.home))
+	mux.HandleFunc("POST /api/direct", people.asDevice(people.direct))
+	mux.HandleFunc("GET /api/rooms/{room}/events", people.asDevice(people.events))
+	mux.HandleFunc("POST /api/rooms/{room}/events", people.asDevice(people.send))
+	mux.HandleFunc("POST /api/rooms/{room}/seen", people.asDevice(people.see))
 	// Exactly the signalling paths. LiveKit's administration API stays private.
 	signalling := signallingProxy(livekit)
 	for _, path := range []string{"/rtc", "/rtc/validate", "/rtc/v1", "/rtc/v1/validate"} {
