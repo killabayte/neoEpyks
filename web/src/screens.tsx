@@ -1,5 +1,5 @@
-import { useEffect, useState } from "preact/hooks";
-import type { Call, CallView, Person } from "./call";
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { Call, CallView, Person, SharedScreen } from "./call";
 import { t } from "./texts";
 
 export function Screen({ call, view }: { call: Call; view: CallView }) {
@@ -25,30 +25,52 @@ export function Screen({ call, view }: { call: Call; view: CallView }) {
           <MicHint />
         </main>
       );
-    case "live":
+    case "live": {
+      const { screen, myScreen } = view;
+      const canShow = !screen && (myScreen === "off" || myScreen === "failed");
+      const people = (
+        <ul class={screen ? "roster" : "people"} role="list">
+          {view.people.map((person) => <Caller key={person.id} person={person} />)}
+        </ul>
+      );
       return (
-        <main class="call">
-          <header>
-            <Clock since={view.since} />
-            {view.reconnecting ? (
-              <p class="reconnecting" role="status"><Icon name="network" />{t.reconnecting}</p>
-            ) : view.people.length === 1 && <p role="status">{t.waiting}</p>}
-          </header>
-          <div class="stage">
-            <Landscape />
-            <ul class="people" role="list">
-              {view.people.map((person) => <Caller key={person.id} person={person} />)}
-            </ul>
+        <main class={screen ? "viewer" : "call"}>
+          {screen && <Shared screen={screen} />}
+          <div class="conversation">
+            {myScreen === "on" && (
+              <div class="presenting">
+                <p role="status"><Icon name="share" />{t.screenOn}</p>
+                <button onClick={() => call.stopScreen()}><Icon name="stop" /><span>{t.stopScreen}</span></button>
+              </div>
+            )}
+            <header>
+              {screen && (
+                <p class="source" role="status"><Icon name="share" /><span>{t.screenOf(screen.name)}</span></p>
+              )}
+              <Clock since={view.since} />
+              {view.reconnecting ? (
+                <p class="reconnecting" role="status"><Icon name="network" />{t.reconnecting}</p>
+              ) : view.people.length === 1 && <p role="status">{t.waiting}</p>}
+            </header>
+            {screen ? people : <div class="stage"><Landscape />{people}</div>}
+            {myScreen === "failed" && <p class="notice failed" role="status"><Icon name="info" />{t.screenFailed}</p>}
+            {myScreen === "unsupported" && !screen && (
+              <p class="notice" role="status"><Icon name="info" />{t.screenUnsupported}</p>
+            )}
+            <footer class={canShow ? "with-share" : undefined}>
+              <button class="mic" aria-pressed={view.muted} onClick={() => call.setMuted(!view.muted)}>
+                <Icon name={view.muted ? "micOff" : "mic"} />
+                <span>{view.muted ? t.unmute : t.mute}</span>
+              </button>
+              {canShow && (
+                <button class="share" onClick={() => call.showScreen()}><Icon name="share" />{t.showScreen}</button>
+              )}
+              <button class="leave" onClick={() => call.leave()}><Icon name="hangUp" />{t.leave}</button>
+            </footer>
           </div>
-          <footer>
-            <button class="mic" aria-pressed={view.muted} onClick={() => call.setMuted(!view.muted)}>
-              <Icon name={view.muted ? "micOff" : "mic"} />
-              {view.muted ? t.unmute : t.mute}
-            </button>
-            <button class="leave" onClick={() => call.leave()}><Icon name="hangUp" />{t.leave}</button>
-          </footer>
         </main>
       );
+    }
     case "left":
       return (
         <main class="card">
@@ -75,6 +97,18 @@ export function Screen({ call, view }: { call: Call; view: CallView }) {
   }
 }
 
+function Shared({ screen }: { screen: SharedScreen }) {
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    video.current!.srcObject = new MediaStream([screen.video]);
+  }, [screen.video]);
+  return (
+    <div class="document">
+      <video ref={video} aria-label={t.screenOf(screen.name)} autoplay muted playsInline />
+    </div>
+  );
+}
+
 function MicHint() {
   return <p class="hint"><Icon name="mic" />{t.allowMicrophone}</p>;
 }
@@ -92,7 +126,7 @@ function Caller({ person }: { person: Person }) {
       </div>
       <div class="identity">
         <p class="name"><bdi>{person.name}</bdi> {person.me && <span>({t.you})</span>}</p>
-        {person.muted && <p class="muted"><Icon name="micOff" />{t.muted}</p>}
+        {person.muted && <p class="muted"><Icon name="micOff" /><span>{t.muted}</span></p>}
       </div>
     </li>
   );
@@ -120,6 +154,8 @@ const paths = {
   hangUp: "M1 13C5 6 19 6 23 13c.6 1 .2 2.1-.8 2.5l-3.8 1.4c-1 .4-2-.2-2.2-1.2l-.5-2.6a13 13 0 0 0-7.4 0l-.5 2.6c-.2 1-1.2 1.6-2.2 1.2l-3.8-1.4C.8 15.1.4 14 1 13Z",
   mic: "M8.5 5.5a3.5 3.5 0 0 1 7 0V11a3.5 3.5 0 0 1-7 0ZM5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6",
   micOff: "M3 3l18 18M9 5a3.5 3.5 0 0 1 6.5 1v4M8.5 8.5V11a3.5 3.5 0 0 0 5.8 2.7M5 11a7 7 0 0 0 11.6 5.3M19 11q0 1.5-.5 2.5M12 18v4m-3 0h6",
+  share: "M5 6H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-1M12 14V2m-4 4 4-4 4 4M8 22h8",
+  stop: "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z",
   info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v5m0-9v.3",
   link: "M10 13.5a4.5 4.5 0 0 0 6.5 0l4-4a4.5 4.5 0 0 0-6.4-6.4L12 5.2m2 5.3a4.5 4.5 0 0 0-6.5 0l-4 4a4.5 4.5 0 0 0 6.4 6.4l2.1-2.1",
   network: "M2 8a16 16 0 0 1 20 0M5.5 12a11 11 0 0 1 13 0M9 16a5 5 0 0 1 6 0m-3 4v.2",
@@ -128,7 +164,7 @@ const paths = {
 };
 
 function Icon({ name }: { name: keyof typeof paths }) {
-  const solid = name === "phone" || name === "hangUp";
+  const solid = name === "phone" || name === "hangUp" || name === "stop";
   return (
     <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill={solid ? "currentColor" : "none"}
       stroke={solid ? "none" : "currentColor"} stroke-width={name === "voice" ? 2.8 : 2}
