@@ -19,7 +19,9 @@ async function person(browser: Browser, link: string, permissions = ["microphone
       }
     };
   });
-  await page.goto(link);
+  // Playwright prints the address of a failed page.goto, so the grant goes in separately.
+  await page.addInitScript((fragment) => history.replaceState(null, "", fragment), new URL(link).hash);
+  await page.goto("/");
   return page;
 }
 

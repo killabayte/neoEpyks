@@ -16,7 +16,7 @@ make dev
 
 The first run builds the web client, `neod` and a pinned [LiveKit](https://github.com/livekit/livekit) server into this folder. Then it prints two links. Open each one in its own browser or browser profile and press **Join the call**. Use headphones, or the two pages will hear each other.
 
-Everything listens on this computer only. The links work for 15 minutes.
+Everything listens on this computer only, and the links work for 15 minutes. This local trial has no HTTPS: the page, the links' access grants and the call signalling travel unencrypted inside your computer, only the sound itself is encrypted. HTTPS comes with the first real server ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)).
 
 ## Development
 

@@ -99,7 +99,8 @@ func testLinks(args []string) error {
 		if err != nil {
 			return err
 		}
-		// The fragment stays in the browser: no server or log sees the grant.
+		// Opening the page does not send the fragment. The grant leaves the
+		// browser only when the person joins.
 		fmt.Printf("%s: %s/#%s\n", name, strings.TrimRight(*base, "/"), token)
 	}
 	return nil

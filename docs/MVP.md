@@ -36,4 +36,6 @@ The client shows this sentence before a person joins:
 
 > This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.
 
+The sentence holds for a deployed server, where HTTPS is mandatory. The local trial of `make dev` has no HTTPS: signalling and grants travel unencrypted, but only inside the one computer it listens on.
+
 Media is never recorded. Message text, invitation secrets, access grants, connection descriptions and screen content never reach a log.

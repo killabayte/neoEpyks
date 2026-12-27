@@ -19,6 +19,7 @@ until curl -fs -o /dev/null http://127.0.0.1:7880 && curl -fs -o /dev/null http:
   sleep 0.2
 done
 echo
+echo "A trial on this computer only, without HTTPS."
 echo "Open each link in its own browser or browser profile within 15 minutes. Use headphones."
 .bin/neod test-links
 echo
