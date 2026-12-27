@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { documentTitle } from "../playwright.config";
-import { button, everybodyLeaves, links, pair, person } from "./people";
+import { button, everybodyLeaves, heard, links, pair, person } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -68,6 +68,13 @@ test("a document can be read on the other side", async ({ browser, page: blank }
   await expect(alice.getByText("You’re sharing your screen")).toBeVisible();
   await expect(screen(bob)).toBeVisible();
   await expect.poll(async () => blur(blank, await frame(bob), original)).toBeLessThan(0.7);
+  // Only the full size is sent, so a dip in bandwidth cannot swap it for a small copy.
+  const sizes = await alice.evaluate(async () => {
+    const reports = await Promise.all(((window as any).connections as RTCPeerConnection[]).map((c) => c.getStats()));
+    const sent = reports.flatMap((report) => [...report.values()]).filter((r) => r.type === "outbound-rtp");
+    return sent.filter((r) => r.kind === "video").map((r) => r.frameWidth);
+  });
+  expect(sizes).toEqual([1920]);
   // One presenter at a time.
   await expect(button(bob, "Show my screen")).toHaveCount(0);
 });
@@ -145,4 +152,86 @@ test("a browser that cannot capture explains it", async ({ browser }) => {
   await button(page, "Join the call").click();
   await expect(page.getByText("You can view shared screens here.")).toBeVisible();
   await expect(button(page, "Show my screen")).toHaveCount(0);
+});
+
+/** Where the reader is: how large a point of the document appears, and what is in the middle of the view, from 0 to 1. */
+const view = (reader: Page) =>
+  screen(reader).evaluate((video: HTMLVideoElement) => {
+    const picture = video.getBoundingClientRect();
+    const frame = video.parentElement!.getBoundingClientRect();
+    return {
+      scale: picture.width / video.videoWidth,
+      whole: picture.width <= frame.width + 1 && picture.height <= frame.height + 1,
+      beginning: picture.x >= frame.x - 1 && picture.y >= frame.y - 1,
+      x: (frame.x + frame.width / 2 - picture.x) / picture.width,
+      y: (frame.y + frame.height / 2 - picture.y) / picture.height,
+    };
+  });
+
+test("a phone enlarges the document, moves it, turns and fits it again", async ({ browser }) => {
+  const phone = { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 };
+  const [alice, bob] = await pair(browser, phone);
+  await openDocument(alice);
+  await show(alice);
+  await expect.poll(() => screen(bob).evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(1920);
+  expect(await view(bob)).toMatchObject({ whole: true });
+
+  // Letters of 14 points reach 14 pixels on the phone, close to the size of this page's own text.
+  while ((await view(bob)).scale * ((14 * 96) / 72) < 14) await button(bob, "Larger").click();
+
+  expect(await view(bob)).toMatchObject({ whole: false, beginning: true });
+
+  const { x, y, width, height } = (await bob.locator(".frame").boundingBox())!;
+  const [middleX, middleY] = [x + width / 2, y + height / 3];
+  const touches = await bob.context().newCDPSession(bob);
+  const start = await view(bob);
+  await touches.send("Input.synthesizeScrollGesture", { x: middleX, y: middleY, xDistance: -120, yDistance: 0 });
+  await expect.poll(async () => (await view(bob)).x).toBeGreaterThan(start.x + 0.03);
+  const before = await view(bob);
+  await button(bob, "Larger").click();
+  expect((await view(bob)).x).toBeCloseTo(before.x, 2);
+  await button(bob, "Smaller").click();
+
+  // Two fingers move apart, from 80 to 120 pixels.
+  for (const [type, half] of [["touchStart", 40], ["touchMove", 50], ["touchMove", 60]] as const) {
+    const touchPoints = [-half, half].map((offset, id) => ({ id, x: middleX + offset, y: middleY }));
+    await touches.send("Input.dispatchTouchEvent", { type, touchPoints });
+  }
+  await touches.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect.poll(async () => (await view(bob)).scale).toBeCloseTo(before.scale * 1.5, 2);
+
+  // The same letters of the same size are in the middle after turning the phone and back.
+  const upright = await view(bob);
+  for (const viewport of [{ width: 740, height: 360 }, phone.viewport]) {
+    await bob.setViewportSize(viewport);
+    await expect.poll(async () => (await view(bob)).scale).toBeCloseTo(upright.scale, 2);
+    expect((await view(bob)).x).toBeCloseTo(upright.x, 1);
+  }
+
+  await button(bob, "Whole page").click();
+  await expect.poll(async () => (await view(bob)).whole).toBe(true);
+});
+
+test("full screen keeps the call going and ends with the document", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  await openDocument(alice);
+  await show(alice);
+  const full = () => bob.evaluate(() => document.fullscreenElement !== null);
+
+  await button(bob, "Full screen").click();
+  await expect.poll(full).toBe(true);
+  await button(bob, "Larger").click();
+  await expect.poll(() => heard(bob)).toBeGreaterThan(0.0001);
+  await button(bob, "Mute").click();
+  await expect(button(bob, "Unmute")).toBeVisible();
+  await expect(button(bob, "Leave")).toBeVisible();
+  await button(bob, "Exit full screen").click();
+  await expect.poll(full).toBe(false);
+
+  await button(bob, "Full screen").click();
+  await expect.poll(full).toBe(true);
+  await alice.bringToFront();
+  await button(alice, "Stop showing").click();
+  await expect(screen(bob)).toHaveCount(0);
+  await expect.poll(full).toBe(false);
 });

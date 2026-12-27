@@ -1,24 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
-import { button, everybodyLeaves, links, person } from "./people";
+import { expect, test } from "@playwright/test";
+import { button, everybodyLeaves, heard, links, person } from "./people";
 
 test.afterEach(everybodyLeaves);
-
-/** The sound energy that arrives from the other side within two seconds. */
-async function heard(page: Page): Promise<number> {
-  const energy = () =>
-    page.evaluate(async () => {
-      let sum = 0;
-      for (const connection of (window as any).connections as RTCPeerConnection[]) {
-        for (const report of (await connection.getStats()).values()) {
-          if (report.type === "inbound-rtp" && report.kind === "audio") sum += report.totalAudioEnergy ?? 0;
-        }
-      }
-      return sum;
-    });
-  const before = await energy();
-  await page.waitForTimeout(2000);
-  return (await energy()) - before;
-}
 
 test("two people talk, mute and leave", async ({ browser }) => {
   const [first, second] = links();
@@ -59,7 +42,7 @@ test("a changed link is refused", async ({ browser }) => {
 });
 
 test("a denied microphone is explained", async ({ browser }) => {
-  const page = await person(browser, links()[0]!, []);
+  const page = await person(browser, links()[0]!, { permissions: [] });
   await button(page, "Join the call").click();
   await expect(page.getByRole("heading")).toHaveText("The microphone is not available");
   await expect(button(page, "Try again")).toBeVisible();

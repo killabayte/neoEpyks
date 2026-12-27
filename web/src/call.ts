@@ -121,7 +121,9 @@ export class Call {
       this.#capture = capture;
       capture.on(TrackEvent.Ended, () => this.stopScreen());
       this.#showLive();
-      await room.localParticipant.publishTrack(capture);
+      // Only the full size. By default LiveKit adds a half-size copy, and on a dip in bandwidth
+      // the browser sends just that one for many seconds: nobody can read it.
+      await room.localParticipant.publishTrack(capture, { simulcast: false });
       // It may have been stopped before it was published.
       if (this.#capture !== capture) await room.localParticipant.unpublishTrack(capture);
     } catch (error) {

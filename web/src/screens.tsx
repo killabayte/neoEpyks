@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Call, CallView, Person, SharedScreen } from "./call";
 import { t } from "./texts";
+import { most, zoomable, type Zoom } from "./zoom";
 
 export function Screen({ call, view }: { call: Call; view: CallView }) {
   const join = () => call.join();
@@ -35,7 +36,7 @@ export function Screen({ call, view }: { call: Call; view: CallView }) {
       );
       return (
         <main class={screen ? "viewer" : "call"}>
-          {screen && <Shared screen={screen} />}
+          {screen && <Shared key={screen.video.id} screen={screen} />}
           <div class="conversation">
             {myScreen === "on" && (
               <div class="presenting">
@@ -98,14 +99,57 @@ export function Screen({ call, view }: { call: Call; view: CallView }) {
 }
 
 function Shared({ screen }: { screen: SharedScreen }) {
+  const frame = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const zoom = useRef<Zoom>(undefined);
+  const [factor, setFactor] = useState(1);
+  const [full, setFull] = useState(false);
+
   useEffect(() => {
     video.current!.srcObject = new MediaStream([screen.video]);
-  }, [screen.video]);
+    zoom.current = zoomable(frame.current!, video.current!, setFactor);
+    const update = () => setFull(document.fullscreenElement !== null);
+    document.addEventListener("fullscreenchange", update);
+    return () => {
+      zoom.current!.stop();
+      document.removeEventListener("fullscreenchange", update);
+      if (document.fullscreenElement) void document.exitFullscreen();
+    };
+  }, []);
+
+  // The whole call goes full screen, so its controls stay at hand.
+  const toggleFull = () =>
+    void (full ? document.exitFullscreen() : frame.current!.closest("main")!.requestFullscreen()).catch(() => {});
+
+  // Keep the button in the tab order even when the last press reached a limit.
+  const smallest = factor <= 1;
+  const largest = factor >= most;
   return (
-    <div class="document">
-      <video ref={video} aria-label={t.screenOf(screen.name)} autoplay muted playsInline />
-    </div>
+    <>
+      <div class="document">
+        <div class="frame" ref={frame} tabIndex={0}>
+          <video ref={video} aria-label={t.screenOf(screen.name)} autoplay muted playsInline />
+        </div>
+      </div>
+      <div class="tools">
+        <button class="step" aria-label={t.smaller} aria-disabled={smallest}
+          onClick={smallest ? undefined : () => zoom.current!.by(1 / 1.5)}>
+          <Icon name="minus" /><span>{t.smaller}</span>
+        </button>
+        <button class="step enlarge" aria-label={t.larger} aria-disabled={largest}
+          onClick={largest ? undefined : () => zoom.current!.by(1.5)}>
+          <Icon name="plus" /><span>{t.larger}</span>
+        </button>
+        <button aria-disabled={smallest} onClick={smallest ? undefined : () => zoom.current!.fit()}>
+          <Icon name="page" /><span>{t.whole}</span>
+        </button>
+        {document.fullscreenEnabled && (
+          <button onClick={toggleFull}>
+            <Icon name={full ? "contract" : "expand"} /><span>{full ? t.exitFull : t.full}</span>
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -149,6 +193,11 @@ function Clock({ since }: { since: number }) {
 }
 
 const paths = {
+  minus: "M4 12h16",
+  plus: "M4 12h16M12 4v16",
+  page: "M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h4",
+  expand: "M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6",
+  contract: "M9 3v6H3m18 0h-6V3m0 18v-6h6M3 15h6v6",
   voice: "M3 10v4M7.5 6v12M12 3v18M16.5 8v8M21 10v4",
   phone: "M6 2c1 0 1.5.5 1.9 1.4l1.5 3.8c.3.8.1 1.5-.5 2.1l-1.6 1.5a15 15 0 0 0 5.9 5.9l1.5-1.6c.6-.6 1.3-.8 2.1-.5l3.8 1.5c.9.4 1.4.9 1.4 1.9v1.5c0 1.4-1.1 2.5-2.5 2.5C10 22 2 14 2 4.5 2 3.1 3.1 2 4.5 2Z",
   hangUp: "M1 13C5 6 19 6 23 13c.6 1 .2 2.1-.8 2.5l-3.8 1.4c-1 .4-2-.2-2.2-1.2l-.5-2.6a13 13 0 0 0-7.4 0l-.5 2.6c-.2 1-1.2 1.6-2.2 1.2l-3.8-1.4C.8 15.1.4 14 1 13Z",

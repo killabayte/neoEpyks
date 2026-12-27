@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, BrowserContextOptions, Page } from "@playwright/test";
 import { keys, site } from "../playwright.config";
 
 export function links(): string[] {
@@ -8,8 +8,8 @@ export function links(): string[] {
 }
 
 /** Opens a link in its own browser profile and keeps its peer connections for heard(). */
-export async function person(browser: Browser, link: string, permissions = ["microphone"]): Promise<Page> {
-  const page = await (await browser.newContext({ permissions })).newPage();
+export async function person(browser: Browser, link: string, options: BrowserContextOptions = {}): Promise<Page> {
+  const page = await (await browser.newContext({ permissions: ["microphone"], ...options })).newPage();
   await page.addInitScript(() => {
     const all: RTCPeerConnection[] = ((window as any).connections = []);
     window.RTCPeerConnection = class extends RTCPeerConnection {
@@ -27,13 +27,30 @@ export async function person(browser: Browser, link: string, permissions = ["mic
 
 export const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
-/** Two people in one call. */
-export async function pair(browser: Browser): Promise<[alice: Page, bob: Page]> {
+/** Two people in one call. The options describe Bob's device. */
+export async function pair(browser: Browser, options?: BrowserContextOptions): Promise<[alice: Page, bob: Page]> {
   const [first, second] = links();
-  const both = await Promise.all([person(browser, first!), person(browser, second!)]);
+  const both = await Promise.all([person(browser, first!), person(browser, second!, options)]);
   for (const page of both) await button(page, "Join the call").click();
   for (const page of both) await page.getByRole("listitem").nth(1).waitFor();
   return both;
+}
+
+/** The sound energy that arrives from the other side within two seconds. */
+export async function heard(page: Page): Promise<number> {
+  const energy = () =>
+    page.evaluate(async () => {
+      let sum = 0;
+      for (const connection of (window as any).connections as RTCPeerConnection[]) {
+        for (const report of (await connection.getStats()).values()) {
+          if (report.type === "inbound-rtp" && report.kind === "audio") sum += report.totalAudioEnergy ?? 0;
+        }
+      }
+      return sum;
+    });
+  const before = await energy();
+  await page.waitForTimeout(2000);
+  return (await energy()) - before;
 }
 
 /** Tests in one worker share the browser: a forgotten document would be offered to the next test. */
