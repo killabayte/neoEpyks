@@ -203,7 +203,8 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 
 .stage {
   container-type: size;
-  flex: 1 0 124px;
+  flex: 1 1 124px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -441,6 +442,12 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .viewer .actions { justify-content: end; padding: 5px 4px 5px 0; gap: 1vw; }
 }
 
+@media (max-width: 620px) and (max-height: 600px) and (orientation: portrait) {
+  .viewer .call-info { min-height: 48px; padding-block: 2px; }
+  .viewer .full { top: env(safe-area-inset-top); }
+  .viewer .actions { padding-block: 0; }
+}
+
 @media (max-width: 620px) and (orientation: portrait) {
   .viewer:has(.presenting) .call-info { min-height: 48px; max-height: 64px; padding-block: 2px; }
   .viewer:has(.presenting) .full { top: env(safe-area-inset-top); }
@@ -449,7 +456,7 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 }
 
 /* With the controls at the side there is no obstruction at either edge of the page. */
-@media (orientation: landscape) and (max-height: 490px) {
+@media (orientation: landscape) and (max-height: 530px) {
   .viewer {
     grid-template-columns: minmax(0, 1fr) 54px 54px;
     grid-template-rows: 52px 52px minmax(0, 1fr) auto auto auto;
