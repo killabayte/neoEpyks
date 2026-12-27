@@ -30,7 +30,7 @@ Decided on 27 December 2026. [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) v1.1 stays the
 | One binary | Caddy, `neod` and LiveKit in one Docker Compose file | Three processes on one host, one installation. |
 | A shared Rust core in every client | Go on the server, TypeScript with Preact in the browser | The core exists for MLS and returns with it. |
 
-The interface speaks English and Russian and follows the browser.
+The interface speaks English and Russian. Whoever creates an invitation can choose the first language, otherwise it follows the browser, and the person can change it.
 
 ## Privacy
 

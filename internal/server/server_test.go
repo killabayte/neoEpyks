@@ -14,10 +14,13 @@ func TestOnlySignallingReachesLiveKit(t *testing.T) {
 	var reached []string
 	livekit := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		reached = append(reached, r.Method+" "+r.URL.Path)
+		if r.Header.Get("Cookie") != "" {
+			t.Error("LiveKit received the session of a person")
+		}
 	}))
 	defer livekit.Close()
 	target, _ := url.Parse(livekit.URL)
-	neod := httptest.NewServer(New(fstest.MapFS{"index.html": {Data: []byte("client")}}, target))
+	neod := httptest.NewServer(New(fstest.MapFS{"index.html": {Data: []byte("client")}}, nil, target))
 	defer neod.Close()
 
 	for _, request := range []struct{ method, path string }{
@@ -30,6 +33,7 @@ func TestOnlySignallingReachesLiveKit(t *testing.T) {
 		{"POST", "/rtc"},
 	} {
 		r, _ := http.NewRequest(request.method, neod.URL+request.path, nil)
+		r.Header.Set("Cookie", sessionCookie+"=secret")
 		response, err := http.DefaultClient.Do(r)
 		if err != nil {
 			t.Fatal(err)
@@ -43,7 +47,7 @@ func TestOnlySignallingReachesLiveKit(t *testing.T) {
 
 func TestClientIsServedUnderTheContentPolicy(t *testing.T) {
 	target, _ := url.Parse("http://127.0.0.1:1")
-	neod := httptest.NewServer(New(fstest.MapFS{"index.html": {Data: []byte("client")}}, target))
+	neod := httptest.NewServer(New(fstest.MapFS{"index.html": {Data: []byte("client")}}, nil, target))
 	defer neod.Close()
 
 	response, err := http.Get(neod.URL)
