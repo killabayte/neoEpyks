@@ -61,7 +61,7 @@ Check the relay as well. Use the same name as in `DOMAIN`.
 python3 deploy/check-turn.py call.example.org
 ```
 
-Wait for all three checks to say `OK` before inviting anybody. If the second name is missing, the website and calls on many networks can still work. People on more restrictive networks may be unable to call. On the server itself the check cannot see the provider's firewall. Run it once more on another computer with Python 3, if you have one.
+Wait for all three checks to say `OK` before inviting anybody. The first one shows the address of your names. It must be the same as `PUBLIC_IP` in `.env`. If the second name is missing, the website and calls on many networks can still work. People on more restrictive networks may be unable to call. On the server itself the check cannot see the provider's firewall. Run it once more on another computer with Python 3, if you have one.
 
 Invite yourself first.
 

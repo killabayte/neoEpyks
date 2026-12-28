@@ -28,13 +28,14 @@ expect() { # WHAT WANTED FOUND
   [ "$2" = "$3" ] || { echo "$1: found '$3', want '$2'" >&2; exit 1; }
   echo "ok: $1"
 }
-status() { curl --silent --output /dev/null --write-out '%{http_code}' --cacert "$folder/root.crt" "$@"; }
+status() { curl --max-time 5 --silent --output /dev/null --write-out '%{http_code}' --cacert "$folder/root.crt" "$@"; }
 open() { docker inspect --format '{{range $port, $to := .NetworkSettings.Ports}}{{if $to}}{{$port}} {{end}}{{end}}' "$(compose ps --quiet "$1")"; }
 
 relay() { python3 deploy/check-turn.py localhost --address 127.0.0.1 --authority "$folder/root.crt"; }
 
 compose up --detach --build --quiet-pull
-for _ in $(seq 60); do
+end=$(($(date +%s) + 60))
+while [ "$(date +%s)" -lt $end ]; do
   compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$folder/root.crt" >/dev/null 2>&1 &&
     [ "$(status https://localhost/)" = 200 ] && relay >/dev/null 2>&1 && break
   sleep 0.5

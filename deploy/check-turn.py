@@ -9,14 +9,15 @@ import socket
 import ssl
 import struct
 import sys
+import time
 
-SECONDS = 5  # for every step on the network
+SECONDS = 5  # for each way to the relay
 
 # STUN and TURN: RFC 8489 and RFC 8656
 COOKIE = 0x2112A442
 BINDING, BINDING_SUCCESS = 0x0001, 0x0101
 ALLOCATE, ALLOCATE_ERROR = 0x0003, 0x0113
-ERROR_CODE, REALM, NONCE, REQUESTED_TRANSPORT = 0x0009, 0x0014, 0x0015, 0x0019
+ERROR_CODE, REALM, NONCE, REQUESTED_TRANSPORT, XOR_MAPPED_ADDRESS = 0x0009, 0x0014, 0x0015, 0x0019, 0x0020
 UDP = struct.pack("!HHB3x", REQUESTED_TRANSPORT, 4, 17)
 
 
@@ -56,27 +57,39 @@ def exchange(ask, kind, body=b""):
     attributes, rest = {}, answer[20:]
     while len(rest) >= 4:
         name, size = struct.unpack("!HH", rest[:4])
+        if len(rest) < 4 + size:
+            raise Failure("the answer is incomplete")
         attributes.setdefault(name, rest[4:4 + size])
         rest = rest[4 + (size + 3) // 4 * 4:]
     return found, attributes
 
 
 def requires_password(ask):
-    kind, _ = exchange(ask, BINDING)
-    if kind != BINDING_SUCCESS:
+    kind, attributes = exchange(ask, BINDING)
+    if kind != BINDING_SUCCESS or not attributes.get(XOR_MAPPED_ADDRESS):
         raise Failure("it does not tell a browser its address")
     kind, attributes = exchange(ask, ALLOCATE, UDP)
     code = attributes.get(ERROR_CODE, b"")
-    if kind != ALLOCATE_ERROR or len(code) < 4 or code[2] * 100 + code[3] != 401 or not {REALM, NONCE} <= attributes.keys():
+    refused = kind == ALLOCATE_ERROR and len(code) >= 4 and code[2] * 100 + code[3] == 401
+    if not refused or not attributes.get(REALM) or not attributes.get(NONCE):
         raise Failure("it does not ask for a password")
 
 
+def left(end):
+    seconds = end - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError("nobody answers")
+    return seconds
+
+
 def over_tls(address, turn, authority):
+    end = time.monotonic() + SECONDS
     context = ssl.create_default_context(cafile=authority)
     with socket.create_connection((address, 443), SECONDS) as plain, context.wrap_socket(plain, server_hostname=turn) as line:
         def read(size):
             found = b""
             while len(found) < size:
+                line.settimeout(left(end))
                 part = line.recv(size - len(found))
                 if not part:
                     raise Failure("the connection was closed without an answer")
@@ -92,18 +105,22 @@ def over_tls(address, turn, authority):
 
 
 def over_udp(address):
+    end = time.monotonic() + SECONDS
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as line:
-        line.settimeout(SECONDS / 5)
         line.connect((address, 443))
 
         def ask(request):
-            for _ in range(5):  # a packet can get lost
+            while True:  # a packet can get lost, so it is sent again every second
                 line.send(request)
-                try:
-                    return line.recv(2048)
-                except TimeoutError:
-                    pass
-            raise TimeoutError("nobody answers")
+                again = time.monotonic() + 1
+                while (wait := min(again - time.monotonic(), left(end))) > 0:
+                    line.settimeout(wait)
+                    try:
+                        answer = line.recv(2048)
+                    except TimeoutError:
+                        break
+                    if answer[8:20] == request[8:20]:  # not a late answer to an earlier request
+                        return answer
 
         requires_password(ask)
 
@@ -122,7 +139,7 @@ def main():
             address = same_address(options.name, turn)
         except Failure as failure:
             sys.exit(str(failure))
-        print("OK  Both names point to the same server.")
+        print(f"OK  Both names point to {address}.")
 
     failed = False
     for route, check in (
