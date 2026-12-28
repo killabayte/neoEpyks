@@ -1,0 +1,42 @@
+# The household on a server with a public address. README.md says how to start it.
+services:
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?}
+    ports: ["80:80", "443:443"]
+    volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    logging: { driver: local }
+
+  neod:
+    build: .
+    restart: unless-stopped
+    command: serve -listen :8080 -livekit http://livekit:7880
+    environment:
+      NEOD_URL: https://${DOMAIN:?}
+      LIVEKIT_API_KEY: neod
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
+    volumes: ["household:/data"]
+    logging: { driver: local }
+
+  livekit:
+    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    restart: unless-stopped
+    user: 65532:65532
+    environment:
+      LIVEKIT_KEYS: "neod: ${LIVEKIT_API_SECRET:?}"
+      # Its own port 7880 stays inside. Browsers reach it only through neod, which lets nobody in without a call.
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          udp_port: 7882
+          tcp_port: 7881
+          node_ip: ${PUBLIC_IP:?}
+    ports: ["7881:7881", "7882:7882/udp"]
+    # On some errors it writes down connection descriptions at any level.
+    logging: { driver: none }
+
+volumes:
+  caddy:
+  household:

@@ -110,7 +110,9 @@ export class Call {
     this.#room = room;
     this.#listen(room);
     try {
-      await room.connect(location.origin, grant);
+      // LiveKit otherwise sends the browser to public STUN servers.
+      // When we add TURN (#3), allow only the household's own servers.
+      await room.connect(location.origin, grant, { rtcConfig: { iceServers: [] } });
     } catch {
       return this.#over;
     }

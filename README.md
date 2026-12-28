@@ -2,7 +2,7 @@
 
 An open-source family messenger in the spirit of the old Skype, on your own server: messages, calls and screen sharing for a small circle of people, with no phone number and no vendor account.
 
-**Status: the first steps of the [MVP](docs/MVP.md).** On one computer everything works together: people join through an invitation link, write to each other, call each other and read a document that one of them shows. It is not ready for family use: the next [issues](https://github.com/killabayte/neoEpyks/milestone/1) bring it to a server on the internet.
+**Status: [MVP](docs/MVP.md) in progress.** On one computer people can join, write to each other, talk and share a screen. You can now install the same messenger on a server. We still have to try a call between two different networks ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)) and make calls work on networks that block the usual media ports ([issue 3](https://github.com/killabayte/neoEpyks/issues/3)). It is not ready for everyday family use yet.
 
 > This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.
 
@@ -16,7 +16,83 @@ make dev
 
 The first run builds the web client, `neod` and a pinned [LiveKit](https://github.com/livekit/livekit) server into this folder. Then press Enter twice for two invitations and open each one in its own browser or browser profile. Everybody enters a name, chooses the other person in the contacts and writes or calls. Use headphones, or the two pages will hear each other.
 
-Everything listens on this computer only. This local trial has no HTTPS: the pages, the messages and the call signalling travel unencrypted inside your computer, only the sound and the shared screen themselves are encrypted. HTTPS comes with the first real server ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)).
+Everything listens on this computer only. The local trial has no HTTPS. The pages, the messages and the call signalling travel unencrypted inside your computer. The sound and the shared screen are encrypted. The [server installation](#put-it-on-a-server) uses HTTPS.
+
+## Put it on a server
+
+Start with a fresh Ubuntu 24.04 LTS server with a public IPv4 address and 2 GB of memory. The server builds the messenger itself.
+
+Choose a name, for example `call.example.org`. Give it a DNS A record pointing to the server's public address. Leave the DNS proxy off and do not add an AAAA record unless IPv6 works on the server.
+
+In the provider's firewall, allow SSH from your address and these ports from the internet:
+
+| Ports | For |
+| --- | --- |
+| TCP 80 and 443 | The website and its certificate |
+| UDP 7882 and TCP 7881 | Sound and screen sharing |
+
+Leave outgoing connections open. Wait until the name points to the server. Sign in over SSH as root and run:
+
+```sh
+apt update
+apt install -y git openssl nano docker.io docker-buildx docker-compose-v2
+git clone https://github.com/killabayte/neoEpyks.git
+cd neoEpyks
+umask 077
+cp .env.example .env
+openssl rand -hex 32
+nano .env
+```
+
+Fill in the name, the public address and the secret printed by `openssl`. Save with Ctrl+O, Enter and Ctrl+X. Keep `.env` private.
+
+```sh
+docker compose up -d --build
+docker compose ps
+```
+
+All three services should be running. Caddy gets and renews the certificate. Open `https://call.example.org` with your own name in place of the example. Wait for the page to open without a certificate warning before inviting anybody.
+
+```sh
+docker compose exec neod /neod invite
+```
+
+Open the link yourself. Run the command again and send the second link privately to the other person. Keep both pages open and call.
+
+On the server, put `docker compose exec neod /neod` in place of `neod` in the commands below.
+
+### Back up
+
+From `/root/neoEpyks`, run:
+
+```sh
+install -d -m 700 -o 65532 -g 65532 /root/backups
+docker compose run --rm --no-deps -v /root/backups:/backup \
+  neod backup "/backup/family-$(date -u +%Y%m%d-%H%M%S).db"
+```
+
+Copy the new file from `/root/backups` to your own computer over SSH. Keep it private. Anybody with the file can read the messages. See [Back up and move a household](#back-up-and-move-a-household).
+
+To restore it on a new server, copy the file there and run this before the first `docker compose up`:
+
+```sh
+install -d -m 700 -o 65532 -g 65532 /root/backups
+install -m 600 -o 65532 -g 65532 family.db /root/backups/family.db
+docker compose run --rm --no-deps -v /root/backups:/backup neod restore /backup/family.db
+```
+
+### Update
+
+Make a backup first. An update ends any calls in progress.
+
+```sh
+cd /root/neoEpyks
+git pull --ff-only
+docker compose up -d --build --force-recreate
+docker compose ps
+```
+
+Docker keeps the household and the certificates in separate volumes. Never run `docker compose down -v`. It deletes both.
 
 ## Invite people
 
@@ -68,6 +144,7 @@ At the same address, browsers that still have a valid session stay signed in. If
 | Command | What it does |
 | --- | --- |
 | `make test` | Type-checks and builds the client, then vets and tests the server |
+| `make test-deploy` | Starts the installation for a server on this computer, with volumes of its own, and checks it from outside. Needs Docker |
 | `make e2e` | Real Chrome profiles accept invitations, leave messages, call each other and read a shared document through a real server and LiveKit |
 
 - [docs/MVP.md](docs/MVP.md): what the MVP is and what it leaves out

@@ -55,10 +55,20 @@ export async function enter(browser: Browser, link: string, name: string, option
   const context = await fresh(browser, { permissions: ["microphone"], ...options });
   await context.addInitScript(() => {
     const all: RTCPeerConnection[] = ((window as any).connections = []);
+    // A server outside the household would learn who calls and when. The test fails, see everybodyLeaves().
+    const inspect = (configuration?: RTCConfiguration) => {
+      const urls = configuration?.iceServers?.flatMap(({ urls }) => urls) ?? [];
+      if (urls.length) setTimeout(() => { throw new Error(`the page asks ${urls}`); });
+    };
     window.RTCPeerConnection = class extends RTCPeerConnection {
-      constructor(...args: ConstructorParameters<typeof RTCPeerConnection>) {
-        super(...args);
+      constructor(configuration?: RTCConfiguration) {
+        super(configuration);
+        inspect(configuration);
         all.push(this);
+      }
+      setConfiguration(configuration?: RTCConfiguration) {
+        inspect(configuration);
+        super.setConfiguration(configuration);
       }
     };
     const microphones: MediaStreamTrack[] = ((window as any).microphones = []);
