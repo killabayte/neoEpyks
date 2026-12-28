@@ -282,8 +282,11 @@ test("an answer that comes late does not bring an old screen back", async ({ bro
   // Alice has the turn and does not hear of it, nor that Bob took it from her.
   await alice.route("**/api/home", (route) => route.abort());
   const answers = await hold(alice, "answers");
+  // Bob has to know of her turn, or he began too early and does not get his.
+  const told = bob.waitForResponse(async (response) => response.url().endsWith("/api/home") && !!(await response.json()).call?.show);
   await show(alice);
   await answers.held;
+  await told;
   await show(bob);
   await expect(sharing(bob)).toBeVisible();
   await alice.unroute("**/api/home");

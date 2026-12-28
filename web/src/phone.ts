@@ -39,8 +39,10 @@ export class Phone {
   problem: { person: string; problem: Problem } | undefined;
   /** Calls that ended here, and when the server knew it. What it said before still shows them. */
   private over = new Map<string, number>();
-  /** Until the server knows that the last of them is over. */
-  private ending = Promise.resolve();
+  /** The last call of this window did not work. Otherwise its person hung up. */
+  private failed = false;
+  /** The call that the server showed last. */
+  private seen: string | undefined;
   /** A call that rings here, and one that did so for longer than any call does. */
   private ringing: { id: string; timer: number } | undefined;
   private expired: string | undefined;
@@ -64,13 +66,7 @@ export class Phone {
     const held = this.hold(person);
     // Nobody rings who cannot be heard.
     if (!(await held.microphone)) return this.fail(held, "microphone");
-    // For the server this person is in the last call until it hears of the end.
-    const free = await Promise.race([
-      this.ending.then(() => true),
-      new Promise<boolean>((resolve) => setTimeout(resolve, patience, false)),
-    ]);
     if (this.held !== held) return;
-    if (!free) return this.fail(held, "server");
     const ring = await ask<Ring | null>(this.device, "/api/calls", { account: person, page });
     if (this.held !== held) {
       if (ring !== null && typeof ring === "object") void this.end(ring);
@@ -79,6 +75,7 @@ export class Phone {
     if (ring === null) return this.drop(); // busy, the conversation says so
     if (typeof ring === "string") return this.fail(held, ring === "refused" ? "elsewhere" : "server");
     held.id = ring.id;
+    held.answered = ring.answered;
     this.confirm(held);
     if (ring.answered) return this.join(held);
     this.wait(held);
@@ -92,6 +89,7 @@ export class Phone {
     if (this.held !== held) return;
     if (answer === "refused") return this.drop(); // too late, or another device was faster
     if (typeof answer === "string") return this.fail(held, "server");
+    held.answered = true;
     this.confirm(held);
     return this.join(held);
   }
@@ -107,7 +105,6 @@ export class Phone {
     const rings = call?.incoming && !call.answered ? call.id : undefined;
     if (rings !== this.ringing?.id) {
       clearTimeout(this.ringing?.timer);
-      if (rings !== undefined) this.problem = undefined; // whoever calls again explains more than the page does
       this.ringing = rings === undefined ? undefined : {
         id: rings,
         timer: window.setTimeout(() => {
@@ -116,6 +113,9 @@ export class Phone {
         }, longestRing),
       };
     }
+    // A new call matters more than the reason why the last one ended.
+    if (this.problem && call && call.id !== this.seen && call.page !== page) this.read();
+    this.seen = call?.id;
     const { held } = this;
     if (asked >= (held?.turn ?? 0)) {
       this.asked = asked;
@@ -126,7 +126,7 @@ export class Phone {
       }
     }
     // The server gave this window a call, but the answer got lost, and perhaps the person hung up before.
-    if (!held && call?.page === page && asked >= (this.over.get(call.id) ?? 0)) return void this.end(call);
+    if (!held && call?.page === page && asked >= (this.over.get(call.id) ?? 0)) return void this.end(call, this.failed);
     if (!held || asked < held.known) return;
     if (call?.id === held.id && call!.page === page) {
       if (!call!.answered) return;
@@ -155,6 +155,7 @@ export class Phone {
 
   hangUp(): void {
     const { held } = this;
+    this.failed = false;
     this.drop();
     // Without an ID the server may know the call all the same, and then follow() ends it.
     void (held?.id ? this.end({ id: held.id, page: held.from }) : this.refresh());
@@ -168,7 +169,7 @@ export class Phone {
     this.over.set(id, Infinity);
     this.changed();
     // Until the server knows it, the other person waits. To end a call twice does no harm.
-    await (this.ending = this.insist(`/api/calls/${id}/end`, { page, from, failed }));
+    await this.insist(`/api/calls/${id}/end`, { page, from, failed });
     this.over.set(id, performance.now());
     await this.refresh();
   }
@@ -231,6 +232,7 @@ export class Phone {
     if (access === "refused") return this.refused(held);
     if (typeof access === "string") return this.fail(held, "server");
     held.from = undefined;
+    held.answered ||= access.grant !== undefined;
     if (held.known === Infinity) this.confirm(held);
     if (!access.grant) { // it still rings
       held.joining = false;
@@ -252,6 +254,7 @@ export class Phone {
   private refused(held: Held): void {
     if (held.known === Infinity) return this.drop();
     held.call.leave();
+    held.deadline = window.setTimeout(() => this.explain(held, "server"), patience);
     void this.refresh();
   }
 
@@ -270,6 +273,8 @@ export class Phone {
     if (typeof access === "string") return this.fail(held, "server");
     const again = this.hold(held.person, held.id);
     again.muted = view.phase === "live" ? view.muted : held.muted;
+    again.answered = true;
+    this.confirm(again);
     return this.join(again);
   }
 
@@ -287,6 +292,7 @@ export class Phone {
   /** A call that does not work ends for both, so nobody waits for nothing. */
   private fail(held: Held, problem: Problem): void {
     if (this.held !== held) return;
+    this.failed = true;
     this.explain(held, problem);
     void (held.id ? this.end({ id: held.id }, true) : this.refresh());
   }

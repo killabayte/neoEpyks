@@ -322,8 +322,9 @@ func TestBusy(t *testing.T) {
 	h := newHousehold(t, "a1", "b2", "e3")
 	h.join("d5", h.who["a1"].ID)
 	first, _ := h.call("a1", "b2")
-	if again, code := h.call("a1", "b2"); code != 409 || again != nil {
-		t.Errorf("calling twice: %d, %+v", code, again)
+	elsewhere := map[string]any{"account": h.who["e3"].ID, "page": pageOf("ff")}
+	if code := h.ask("a1", "POST", "/api/calls", elsewhere, nil); code != 409 {
+		t.Errorf("a second call from another window: %d", code)
 	}
 	if view, code := h.call("d5", "e3"); code != 409 || view != nil {
 		t.Errorf("a second call of the same person: %d, %+v", code, view)
@@ -347,6 +348,41 @@ func TestBusy(t *testing.T) {
 	}
 	if _, code := h.call("e3", "e3"); code != 404 {
 		t.Errorf("calling oneself: %d", code)
+	}
+}
+
+// The end of the last call can still be on its way, or its window never heard that it began.
+func TestCallingAgainEndsTheLastCall(t *testing.T) {
+	h := newHousehold(t, "a1", "b2", "e3")
+	first, _ := h.call("a1", "b2")
+	second, code := h.call("a1", "b2")
+	if code != 200 || second == nil || second.ID == first.ID || second.Answered {
+		t.Fatalf("%d, %+v", code, second)
+	}
+	if got, want := h.lines("a1", "b2"), `a1 cancelled 0 1`; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+	h.act("a1", first.ID, "end") // too late
+	h.act("b2", second.ID, "answer")
+	h.act("b2", second.ID, "join")
+	if seen := h.current("b2"); seen == nil || seen.ID != second.ID {
+		t.Errorf("b2 sees %+v", seen)
+	}
+	// Also the one who answered can call again, and somebody else.
+	third, _ := h.call("b2", "e3")
+	if third == nil || h.current("a1") != nil {
+		t.Fatalf("%+v, and a1 sees %+v", third, h.current("a1"))
+	}
+	for _, name := range []string{"a1", "b2"} {
+		if last := h.last(name); last == nil || last.ID != second.ID || !last.Interrupted {
+			t.Errorf("%s: %+v", name, last)
+		}
+	}
+	if got, want := h.lines("a1", "b2"), `a1 cancelled a1 ended 0 1`; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+	if seen := h.current("e3"); seen == nil || seen.ID != third.ID {
+		t.Errorf("e3 sees %+v", seen)
 	}
 }
 

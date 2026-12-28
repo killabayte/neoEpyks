@@ -1,21 +1,33 @@
 import { expect, test, type Page } from "@playwright/test";
-import { aliceAndBob, button, call, contact, enter, everybodyLeaves, heard, household, line, look, messages } from "./people";
+import { aliceAndBob, button, call, contact, couple, enter, everybodyLeaves, heard, household, line, look, messages, microphones } from "./people";
 
 test.afterEach(everybodyLeaves);
 
-const interrupted = (page: Page) => expect(page.getByRole("heading")).toHaveText("The call was interrupted");
+/** The page explains itself and has let go of the call. What is heard from now on comes from the next one. */
+async function explained(page: Page, title: string) {
+  await expect(page.getByRole("heading")).toHaveText(title);
+  await expect(button(page, "Call again")).toBeVisible();
+  await expect.poll(() => microphones(page)).not.toContain("live");
+  // After a failed attempt LiveKit leaves one behind that never connected.
+  await expect.poll(() => page.evaluate(() => (window as any).connections
+    .filter(({ connectionState }: RTCPeerConnection) => !["new", "closed"].includes(connectionState)).length)).toBe(0);
+  await page.evaluate(() => void ((window as any).connections.length = 0));
+}
+const interrupted = (page: Page) => explained(page, "The call was interrupted");
+const live = (page: Page) => expect(page.locator("main:not(.ringing) .people li")).toHaveCount(2);
 const reconnecting = (page: Page) => page.getByRole("status").getByText("Reconnecting…");
 const talk = async (...pages: Page[]) => {
   for (const page of pages) await expect.poll(() => heard(page), { timeout: 25_000 }).toBeGreaterThan(0.0001);
 };
 
 /** Holds requests back until it is opened. */
-async function hold(page: Page, path: string) {
+async function hold(page: Page, path: string, which = () => true) {
   let open = () => {};
   let asked = () => {};
   const opened = new Promise<void>((resolve) => (open = resolve));
   const waiting = new Promise<void>((resolve) => (asked = resolve));
   await page.route(path, async (route) => {
+    if (!which()) return route.continue();
     asked();
     await opened;
     await route.continue();
@@ -159,49 +171,161 @@ test("a caller learns that the call broke before it began", async ({ browser }) 
   await expect(messages(alice).last()).toHaveText(/^Declined/);
 });
 
-test("a window whose way in is refused explains what happened", async ({ browser }) => {
+for (const news of ["comes", "does not come"]) test(`a window whose way in is refused says so when the news ${news}`, async ({ browser }) => {
   const [alice, bob] = await aliceAndBob(browser);
+  await bob.clock.install();
   const way = await hold(bob, "**/api/calls/*/join");
   await alice.routeWebSocket(/\/rtc/, (socket) => socket.close());
   await alice.route("**/rtc/**", (route) => route.abort());
   await button(alice, "Call").click();
   await button(bob, "Answer").click();
   await way.waiting;
-  const news = await hold(bob, "**/api/home");
+  const home = await hold(bob, "**/api/home");
   await interrupted(alice);
   const refused = bob.waitForResponse("**/api/calls/*/join");
   way.open();
   expect((await refused).status()).toBe(404);
-  news.open();
-  await interrupted(bob);
+  await expect.poll(() => microphones(bob)).toEqual(["ended"]);
+  if (news === "comes") {
+    home.open();
+    return interrupted(bob);
+  }
+  await bob.clock.fastForward(16_000);
+  await explained(bob, "No connection to neoEpyks");
 });
 
-test("calling again waits until the server knows the end of the last call", async ({ browser }) => {
+test("calling again does not wait for the end of the last call", async ({ browser }) => {
   const [alice, bob] = await aliceAndBob(browser);
-  await alice.clock.install();
   await alice.routeWebSocket(/\/rtc/, (socket) => socket.close());
   await alice.route("**/rtc/**", (route) => route.abort());
-  const calls: string[] = [];
-  alice.on("request", (request) => void (request.url().endsWith("/api/calls") && calls.push(request.url())));
   const end = await hold(alice, "**/api/calls/*/end");
   await button(alice, "Call").click();
   await button(bob, "Answer").click();
   await interrupted(alice);
   await end.waiting;
-
   await button(alice, "Call again").click();
-  await expect(alice.getByText("Connecting…")).toBeVisible();
-  await expect(async () => {
-    await alice.clock.fastForward(5_000);
-    await expect(alice.getByRole("heading")).toHaveText("No connection to neoEpyks", { timeout: 100 });
-  }).toPass();
-  expect(calls).toHaveLength(1);
-
-  await alice.unroute("**/rtc/**");
-  await button(alice, "Call again").click();
-  await expect(alice.getByText("Connecting…")).toBeVisible();
-  end.open();
   await expect(bob.getByText("Incoming call")).toBeVisible();
+  // The end of the first call does not touch the second one.
+  const ended = alice.waitForResponse("**/api/calls/*/end");
+  end.open();
+  await ended;
+  await expect(alice.getByText("Calling…")).toBeVisible();
   await button(bob, "Decline").click();
-  await expect(messages(alice).last()).toHaveText(/^Declined/);
+  await expect(messages(alice)).toHaveText(["Today", /^Call ·/, /^Declined/]);
 });
+
+for (const then of ["calls again", "waits"]) test(`a caller who never heard that the call began ${then}`, async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  let lose = () => {};
+  await alice.route("**/api/calls", async (route) => {
+    await route.fetch();
+    await new Promise<void>((resolve) => (lose = resolve));
+    await route.abort();
+  });
+  const home = await hold(alice, "**/api/home");
+  await button(alice, "Call").click();
+  await button(bob, "Answer").click();
+  await expect(bob.getByText("Waiting for the other person…")).toBeVisible();
+  lose();
+  await explained(alice, "No connection to neoEpyks");
+  if (then === "waits") {
+    home.open();
+    await interrupted(bob);
+    return expect(alice.getByRole("heading")).toHaveText("No connection to neoEpyks");
+  }
+  await alice.unroute("**/api/calls");
+  await button(alice, "Call again").click();
+  await button(bob, "Answer").click();
+  home.open();
+  await talk(alice, bob);
+});
+
+test("a call in another window comes before the explanation of an old one", async ({ browser }) => {
+  const [alice, bob] = await couple(browser, "Zinaida", "Platon");
+  const tab = await alice.context().newPage();
+  await tab.goto("/");
+  await noMicrophone(bob);
+  await button(alice, "Call").click();
+  await button(bob, "Answer").click();
+  await interrupted(alice);
+  await contact(tab, "Platon").click();
+  await button(tab, "Call").click();
+  await expect(alice.getByText(/^In a call with Platon/)).toBeVisible();
+  await expect(button(alice, "Call again")).toHaveCount(0);
+  // Trouble with a call that is already known stays explained.
+  await noMicrophone(alice);
+  await button(alice, "Return to the call").click();
+  await expect(alice.getByRole("heading")).toHaveText("The microphone is not available");
+  await look(alice);
+  await alice.waitForTimeout(500);
+  await expect(alice.getByRole("heading")).toHaveText("The microphone is not available");
+});
+
+/** Somebody who comes into the room as this person. LiveKit throws the window out, and it asks whether it may come back. */
+async function doubleOf(page: Page) {
+  const grant: string = await page.evaluate(async () => {
+    const { device, call } = await (await fetch("/api/home")).json();
+    const body = JSON.stringify({ page: call.page });
+    return (await (await fetch(`/api/calls/${call.id}/join`, { method: "POST", headers: { device }, body })).json()).grant;
+  });
+  return () => page.evaluate((grant) => {
+    (window as any).double = new WebSocket(`${location.origin.replace("http", "ws")}/rtc?access_token=${grant}&protocol=15&auto_subscribe=1`);
+  }, grant);
+}
+
+// No home says that somebody answered, and the next one comes from a server that knows nothing. Some pages are in the call
+// by then, the others still ask for their way in.
+for (const [i, how] of ["answers", "answers and waits", "calls back at once", "takes the call over", "is let in again"].entries()) {
+  test(`a restart right after somebody ${how} is explained`, async ({ browser }) => {
+    const home = household(18084 + i);
+    let stop = await home.start();
+    try {
+      const alice = await enter(browser, home.invite(), "Alice");
+      const bob = await enter(browser, home.invite(), "Bob");
+      for (const [page, other] of [[alice, "Bob"], [bob, "Alice"]] as const) {
+        await look(page);
+        await contact(page, other).click();
+      }
+      let page = bob;
+      let news: Awaited<ReturnType<typeof hold>>;
+      let way: typeof news | undefined;
+      if (how.startsWith("answers")) {
+        await button(alice, "Call").click();
+        await expect(button(bob, "Answer")).toBeVisible();
+        news = await hold(bob, "**/api/home");
+        if (how !== "answers") way = await hold(bob, "**/api/calls/*/join");
+        await button(bob, "Answer").click();
+      } else if (how === "calls back at once") {
+        news = await hold(bob, "**/api/home");
+        way = await hold(bob, "**/api/calls/*/join");
+        await button(alice, "Call").click();
+        await expect(alice.getByText("Calling…")).toBeVisible();
+        await button(bob, "Call").click();
+      } else {
+        await call(alice, bob);
+        if (how === "takes the call over") {
+          page = await bob.context().newPage();
+          await page.goto(home.address);
+          await expect(button(page, "Return to the call")).toBeVisible();
+          news = await hold(page, "**/api/home");
+          await button(page, "Return to the call").click();
+        } else {
+          const comeIn = await doubleOf(bob);
+          news = await hold(bob, "**/api/home");
+          let asked = 0;
+          way = await hold(bob, "**/api/calls/*/join", () => ++asked > 1);
+          await comeIn();
+        }
+      }
+      await (way ? way.waiting : live(page));
+      await stop();
+      stop = await home.start();
+      way?.open();
+      if (way) await expect.poll(() => microphones(bob)).not.toContain("live");
+      news.open();
+      await interrupted(page);
+    } finally {
+      await stop();
+    }
+  });
+}

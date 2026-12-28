@@ -69,6 +69,17 @@ func (c *call) of(me store.Session) *side {
 	return nil
 }
 
+// outcome is what becomes of the call when this device ends it.
+func (c *call) outcome(me store.Session) string {
+	switch {
+	case !c.answered.IsZero():
+		return "ended"
+	case me.ID == c.caller.account:
+		return "cancelled"
+	}
+	return "declined"
+}
+
 // callView is a call as one device sees it.
 type callView struct {
 	ID       string `json:"id"`
@@ -148,7 +159,14 @@ func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Sessi
 	c.caller.take(me, body.Page)
 
 	busy := false
+	var left *call
 	p.calls.mu.Lock()
+	// A window that is in a call does not begin another one. So it gave the call up, and the word of it is still on its
+	// way, or it never heard that the call began.
+	if last := p.calls.active[me.ID]; last != nil && last.of(me) != nil && last.of(me).page == body.Page {
+		left = last
+		p.calls.remove(left, true)
+	}
 	mine, theirs := p.calls.active[me.ID], p.calls.active[body.Account]
 	switch {
 	case mine != nil && mine == theirs && mine.answered.IsZero() && mine.callee.account == me.ID:
@@ -167,6 +185,9 @@ func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Sessi
 	view := c.view(me)
 	p.calls.mu.Unlock()
 
+	if left != nil {
+		p.record(left, left.outcome(me))
+	}
 	switch {
 	case err != nil:
 		answer(w, nil, err)
@@ -290,19 +311,12 @@ func (p people) endCall(w http.ResponseWriter, r *http.Request, me store.Session
 	if err == nil && !body.know(my) && !(body.Failed && !p.hub.shows(my.page)) {
 		err = errNoCall
 	}
-	outcome := "ended"
 	if err == nil {
 		p.calls.remove(c, body.Failed)
-		if c.answered.IsZero() {
-			outcome = "declined"
-			if my == &c.caller {
-				outcome = "cancelled"
-			}
-		}
 	}
 	p.calls.mu.Unlock()
 	if err == nil {
-		p.record(c, outcome)
+		p.record(c, c.outcome(me))
 	}
 	answer(w, struct{}{}, nil)
 }

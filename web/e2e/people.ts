@@ -49,7 +49,7 @@ export async function fresh(browser: Browser, options?: BrowserContextOptions): 
   return context;
 }
 
-/** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), and its tones. */
+/** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), its microphones and its tones. */
 export async function enter(browser: Browser, link: string, name: string, options: BrowserContextOptions = {}): Promise<Page> {
   const context = await fresh(browser, { permissions: ["microphone"], ...options });
   await context.addInitScript(() => {
@@ -59,6 +59,13 @@ export async function enter(browser: Browser, link: string, name: string, option
         super(...args);
         all.push(this);
       }
+    };
+    const microphones: MediaStreamTrack[] = ((window as any).microphones = []);
+    const open = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
+    if (open) navigator.mediaDevices.getUserMedia = async (options) => {
+      const stream = await open(options);
+      microphones.push(...stream.getTracks());
+      return stream;
     };
     const ringing = ((window as any).ringing = new Set<AudioContext>());
     window.AudioContext = class extends AudioContext {
@@ -154,6 +161,10 @@ export async function pair(browser: Browser, options?: BrowserContextOptions): P
   await call(...both);
   return both;
 }
+
+/** The state of every microphone that the page opened. */
+export const microphones = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as any).microphones.map(({ readyState }: MediaStreamTrack) => readyState));
 
 /** The sound energy that arrives from the other side within two seconds. */
 export async function heard(page: Page): Promise<number> {
