@@ -73,7 +73,8 @@ const en = {
     "signed-out": ["You are signed out on this browser", "Ask for a new link to come back."],
     server: ["No connection to neoEpyks", "Try again in a moment."],
     microphone: ["The microphone is not available", "Allow the microphone for this page in the browser, or connect one, and call again."],
-    network: ["The call was interrupted", "Press the green phone to call again."],
+    network: ["The call was interrupted", "You can call again or send a message."],
+    media: ["Couldn’t connect the call", "Try another network and call again. For example, switch from Wi-Fi to mobile data."],
     elsewhere: ["You’re already in a call on another device", "End that call first, then call from here."],
   } satisfies Record<Problem | "no-link" | "invitation" | "signed-out" | "server", [title: string, advice: string]>,
 };
@@ -153,7 +154,8 @@ const ru: Texts = {
     "signed-out": ["Вход в этом браузере отключён", "Чтобы вернуться, попросите новую ссылку."],
     server: ["Нет связи с neoEpyks", "Попробуйте ещё раз чуть позже."],
     microphone: ["Микрофон недоступен", "Разрешите микрофон для этой страницы в браузере или подключите его и позвоните ещё раз."],
-    network: ["Звонок прервался", "Нажмите зелёную трубку, чтобы перезвонить."],
+    network: ["Звонок прервался", "Можно перезвонить или написать сообщение."],
+    media: ["Не удалось соединиться", "Попробуйте сменить сеть и позвонить ещё раз. Например, переключитесь с Wi-Fi на мобильный интернет."],
     elsewhere: ["Вы уже говорите с другого устройства", "Сначала завершите тот звонок, потом позвоните отсюда."],
   },
 };

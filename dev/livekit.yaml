@@ -9,5 +9,8 @@ rtc:
     includes: [127.0.0.0/8]
   node_ip: 127.0.0.1
   enable_loopback_candidate: true
+  # Calls stay on this computer. An empty list would make LiveKit give the browser public STUN servers. Nobody answers
+  # here, and nobody has to. It cannot be the UDP port above: Chrome takes everything from there for answers to STUN.
+  stun_servers: ["127.0.0.1:7880"]
 logging:
   level: warn

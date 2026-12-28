@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { button, contact, couple, enter, everybodyLeaves, fresh, heard, invite, line, listed, look, messages, microphones, pair, write } from "./people";
-import { db } from "../playwright.config";
+import { db, stun } from "../playwright.config";
 
 // Nobody calls look() here: calls appear by themselves.
 test.afterEach(everybodyLeaves);
@@ -25,6 +25,8 @@ test("two people call, talk, mute and hang up", async ({ browser }) => {
   await expect.poll(() => heard(alice)).toBeGreaterThan(0.0001);
   await expect.poll(() => heard(bob)).toBeGreaterThan(0.0001);
   for (const page of [alice, bob]) expect(await ringing(page)).toEqual(["closed"]);
+  // The addresses come from LiveKit. A list of its own would keep the page from the relay.
+  expect(await alice.evaluate(() => [...(window as any).asked])).toEqual([`stun:${stun(17880)}`]);
   await expect(bob).toHaveTitle("neoEpyks");
   expect(await Promise.all([alice, bob].map((page) => colour(other(page))))).toEqual(colours);
 

@@ -2,6 +2,18 @@
 	admin off
 	servers {
 		protocols h1 h2
+		# Both names use TCP 443. Caddy ends TLS for both.
+		# UDP 443 belongs to LiveKit.
+		listener_wrappers {
+			layer4 {
+				@turn tls sni turn.{$DOMAIN}
+				route @turn {
+					tls
+					proxy livekit:5349
+				}
+			}
+			tls
+		}
 	}
 	log {
 		# When neod does not answer, these write down the address of the request, and with it the grant for a call.
@@ -11,4 +23,9 @@
 
 {$DOMAIN} {
 	reverse_proxy neod:8080
+}
+
+# Ask Caddy to obtain and renew the certificate for the relay.
+turn.{$DOMAIN} {
+	respond 404
 }

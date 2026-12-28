@@ -103,21 +103,26 @@ export class Call {
     this.#show({ phase: "calling" });
   }
 
-  /** Comes into the room, where nobody hears this person yet. */
-  async join(grant: string): Promise<boolean> {
+  /**
+   * Comes into the room, where nobody hears this person yet. "signal": LiveKit did not answer or refused.
+   * "media": it let the person in, but sound finds no way through the network.
+   */
+  async join(grant: string): Promise<"joined" | "stopped" | "signal" | "media"> {
     this.#show({ phase: "connecting" });
     const room = new Room();
     this.#room = room;
     this.#listen(room);
+    let signalled = false;
+    room.once(RoomEvent.SignalConnected, () => void (signalled = true));
     try {
-      // LiveKit otherwise sends the browser to public STUN servers.
-      // When we add TURN (#3), allow only the household's own servers.
-      await room.connect(location.origin, grant, { rtcConfig: { iceServers: [] } });
+      await room.connect(location.origin, grant);
     } catch {
-      return this.#over;
+      if (this.#over) return "stopped";
+      return signalled ? "media" : "signal";
     }
+    if (this.#over) return "stopped";
     this.#joined = true;
-    return true;
+    return "joined";
   }
 
   async speak(muted: boolean): Promise<boolean> {
