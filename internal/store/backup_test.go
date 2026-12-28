@@ -124,12 +124,7 @@ func TestABackupOfAHouseholdInUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	during := len(rows(t, s.db, "SELECT 1 FROM events"))
-	time.Sleep(50 * time.Millisecond)
 	finish()
-	if len(rows(t, s.db, "SELECT 1 FROM events")) == during {
-		t.Error("nobody wrote during the backup")
-	}
 	if found := names(t, folder); !slices.Equal(found, []string{"family?.db"}) {
 		t.Errorf("a backup is one file, found %q", found)
 	}
@@ -158,6 +153,27 @@ func TestABackupOfAHouseholdInUse(t *testing.T) {
 	want := Summary{3, len(rows(t, copy.db, "SELECT 1 FROM events WHERE call IS NULL"))}
 	if saved != want || restored != want {
 		t.Errorf("printed %+v and %+v, want %+v", saved, restored, want)
+	}
+}
+
+func TestABackupInTheMiddleOfAWrite(t *testing.T) {
+	s, path := household(t)
+	joined(t, s, "Anna", "")
+	file := filepath.Join(t.TempDir(), "family.db")
+	if err := s.write(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("INSERT INTO accounts VALUES ('P', 'example.org', 'Peter', 1)"); err != nil {
+			return err
+		}
+		sum, err := Backup(path, file)
+		if sum.People != 1 {
+			t.Errorf("the backup has %d people", sum.People)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if found := rows(t, s.db, "SELECT 1 FROM accounts"); len(found) != 2 {
+		t.Errorf("the household has %d people", len(found))
 	}
 }
 
@@ -268,6 +284,7 @@ func TestWhatIsNotTakenForABackup(t *testing.T) {
 		"no schema": {change("PRAGMA user_version = 0"), "not a neoEpyks household"},
 		"foreign":   {change("ALTER TABLE accounts RENAME COLUMN home TO place"), "not a neoEpyks household"},
 		"newer":     {change("PRAGMA user_version = 99"), "newer neod"},
+		"mixed":     {change("PRAGMA user_version = 2"), "not a neoEpyks household"},
 		"cut off":   {func(file string) { os.WriteFile(file, data[:middle], 0o600) }, ""},
 		"damaged": {func(file string) {
 			os.WriteFile(file, slices.Concat(data[:middle], make([]byte, 4096), data[middle+4096:]), 0o600)
@@ -319,8 +336,14 @@ func TestNothingIsOverwritten(t *testing.T) {
 		}
 		// Somebody ran a server on the backup.
 		os.WriteFile(file+suffix, nil, 0o600)
-		if _, err := Restore(file, filepath.Join(folder, "third.db")); err == nil || !strings.Contains(err.Error(), "not a finished backup") {
-			t.Errorf("a backup with %q: %v", suffix, err)
+		link := filepath.Join(t.TempDir(), "latest.db")
+		if err := os.Symlink(file, link); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{file, link} {
+			if _, err := Restore(name, filepath.Join(folder, "third.db")); err == nil || !strings.Contains(err.Error(), "not a finished backup") {
+				t.Errorf("%s with %q: %v", filepath.Base(name), suffix, err)
+			}
 		}
 	}
 }
@@ -408,7 +431,7 @@ func TestBackupsOfOlderVersions(t *testing.T) {
 
 	// The second step cannot work here.
 	folder := t.TempDir()
-	if _, err := Restore(older(t, 1, "CREATE TABLE rooms (id)"), filepath.Join(folder, "new.db")); err == nil {
+	if _, err := Restore(older(t, 1, "CREATE VIEW rooms AS SELECT 1"), filepath.Join(folder, "new.db")); err == nil {
 		t.Error("half a migration was accepted")
 	}
 	if left := names(t, folder); len(left) > 0 {

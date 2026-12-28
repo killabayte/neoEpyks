@@ -29,7 +29,7 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
   const first = events[0]?.seq ?? 1;
 
   const show = (all: Event[]) => {
-    outbox.settle(person, all);
+    outbox.settle(person, all, home.run);
     setEvents(loaded.current = all);
   };
   const request = async <T,>(path: string, body?: unknown) => {

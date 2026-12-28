@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 )
@@ -19,6 +20,11 @@ func Backup(household, file string) (Summary, error) {
 
 // Restore makes a new household from a backup.
 func Restore(file, household string) (Summary, error) {
+	// SQLite looks for the journal beside the file itself, not beside a link to it.
+	file, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		return Summary{}, err
+	}
 	for _, companion := range companions(file) {
 		if err := absent(companion); err != nil {
 			return Summary{}, fmt.Errorf("%w, so %s is not a finished backup", err, file)
@@ -86,12 +92,20 @@ func snapshot(from, to string, prepare func(copy *Store, version int) (int, erro
 	if err := os.Rename(part.Name(), to); err != nil {
 		return sum, errors.Join(err, os.Remove(to))
 	}
+	if err := confirm(folder); err != nil {
+		return sum, fmt.Errorf("%s is complete, but the disk did not confirm that it keeps the name: %w", to, err)
+	}
+	return sum, nil
+}
+
+// confirm waits until the disk has the names of the files in a folder.
+func confirm(folder string) error {
 	directory, err := os.Open(folder)
 	if err != nil {
-		return sum, err
+		return err
 	}
 	defer directory.Close()
-	return sum, directory.Sync()
+	return directory.Sync()
 }
 
 func companions(path string) []string {
@@ -124,9 +138,9 @@ func (s *Store) verify() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	missing := errors.New("not a neoEpyks household")
+	foreign := errors.New("not a neoEpyks household")
 	if version < 1 {
-		return 0, missing
+		return 0, foreign
 	}
 	model, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -147,10 +161,8 @@ func (s *Store) verify() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for column := range expected {
-		if !present[column] {
-			return 0, missing
-		}
+	if !maps.Equal(expected, present) {
+		return 0, foreign
 	}
 
 	var state string

@@ -79,6 +79,18 @@ test("a refused message is shown, stops nothing and can be deleted", async ({ br
   await expect(contact(one, "Lev")).toHaveAccessibleName("Lev");
 });
 
+test("a message finds its conversation again if the server does not know the first answer any more", async ({ browser }) => {
+  const [one, two] = await couple(browser, "Yulian", "Miron");
+  await one.route("**/api/direct", (route) => route.fulfill({ json: { room: "of-the-old-server" } }), { times: 1 });
+  const refused = one.waitForResponse((response) => response.url().includes("of-the-old-server"));
+  await write(one, "Hello");
+  expect((await refused).status()).toBe(404);
+  await expect(messages(one)).toHaveText(["Today", /^Hello\d\d:\d\d$/]);
+  await look(two);
+  await contact(two, "Yulian").click();
+  await expect(messages(two)).toHaveText(["Today", /^YHello/]);
+});
+
 test("another message under a used ID is not taken for the first", async ({ browser }) => {
   const [one] = await couple(browser, "Yana", "Denis");
   await one.addInitScript(() => (crypto.getRandomValues = (array) => array)); // every ID is zero

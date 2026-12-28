@@ -98,7 +98,8 @@ export class Outbox {
   }
 
   /** What the history contains has arrived, whatever became of the answer, and is no longer kept here. */
-  settle(person: Contact, history: Event[]): void {
+  settle(person: Contact, history: Event[], run: string): void {
+    if (run !== this.run) return;
     const last = history.at(-1)?.seq ?? 0;
     this.sent = this.sent.filter(({ to, seq }) => to !== person.id || seq! > last);
     for (const message of this.to(person)) {
@@ -164,11 +165,14 @@ export class Outbox {
     clearTimeout(this.timer);
   }
 
-  private async send({ id, to, version, payload }: Pending): Promise<Event | Failure> {
+  private async send(message: Pending, again = true): Promise<Event | Failure> {
+    const { id, to, version, payload } = message;
     // The first message of a conversation starts it.
     const direct = await ask<{ room: string }>(this.device, "/api/direct", { account: to });
     if (typeof direct === "string") return direct;
-    return ask<Event>(this.device, `/api/rooms/${direct.room}/events`, { id, version, payload });
+    const answer = await ask<Event>(this.device, `/api/rooms/${direct.room}/events`, { id, version, payload });
+    // Between the two requests a restored server can have started that does not know this conversation.
+    return answer === "refused" && again ? this.send(message, false) : answer;
   }
 
   private store(message: Pending): void {

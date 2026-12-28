@@ -37,11 +37,22 @@ test("a household moves to another host, and open pages forget what came after t
     await contact(alice, "Bob").click();
     await expect(messages(alice)).toHaveCount(3);
     let silent = true;
-    await alice.route("**/events?*", (route) => silent ? route.abort() : route.continue());
+    let releaseHistory = () => {};
+    const historyMoved = new Promise<void>((resolve) => (releaseHistory = resolve));
+    const oldHistory = alice.waitForResponse(async (response) => response.url().includes("/events?") && (await response.text()).includes("late"));
+    let read = false;
+    await alice.route("**/events?*", async (route) => {
+      if (!silent) return route.continue();
+      const response = await route.fetch();
+      if (!(await response.text()).includes("Answered late")) return route.abort();
+      read = true;
+      await historyMoved;
+      await route.fulfill({ response });
+    });
     for (const text of ["Lost 1", "Lost 2"]) await write(alice, text);
     await expect(messages(bob)).toHaveText(["Today", /One/, /Two/, /Lost 1/, /Lost 2/]);
     await expect(alice.locator(".pending")).toHaveCount(0);
-    // The old server still accepts this one, but its answer comes after the move.
+    // The old server still accepts this one, but its answer comes after the move, and so does the history with it.
     let release = () => {};
     const moved = new Promise<void>((resolve) => (release = resolve));
     let held = 0;
@@ -53,6 +64,7 @@ test("a household moves to another host, and open pages forget what came after t
     });
     await write(alice, "Answered late");
     await expect(messages(bob)).toHaveCount(6);
+    await expect.poll(() => read).toBe(true);
 
     await stop();
     await write(alice, "Waits for Bob");
@@ -69,6 +81,10 @@ test("a household moves to another host, and open pages forget what came after t
     // Nobody loads a page again.
     await expect(messages(bob)).toHaveText(["Today", /One/, /Two/], { timeout: 15_000 });
     await expect(messages(alice)).toHaveText(["Today", /One/, /Two/, /Answered late/, /Waits for Bob/]);
+    await expect(alice.locator(".pending")).toHaveCount(2);
+    releaseHistory();
+    await (await oldHistory).finished();
+    await alice.waitForTimeout(200); // the page has read it
     await expect(alice.locator(".pending")).toHaveCount(2);
     release();
     const both = ["Today", /One/, /Two/, /Answered late/, /Waits for Bob/];
