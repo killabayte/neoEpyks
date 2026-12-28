@@ -43,7 +43,7 @@ New messages appear by themselves, and the title of the tab counts them. They ma
 
 The green button in a conversation calls. It rings for 30 seconds on every page that the other person has open, and the first one that answers has the call. A call ends for both when one hangs up, and what became of it stands in the conversation: how long it was, declined, busy or missed.
 
-Calls ring only while the page is open, and a browser may keep a page silent until somebody has clicked in it once. A restart of the server ends all calls.
+Calls ring only while the page is open, and a browser may keep a page silent until somebody has clicked in it once. A restart of the server ends all calls, without a line about them.
 
 **Show my screen** opens the browser's own picker: choose the window with the document. On macOS the system may first ask you to allow the browser to record the screen. A browser without screen capture, today for example Chrome on Android, can only watch ([browser support](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia#browser_compatibility)).
 

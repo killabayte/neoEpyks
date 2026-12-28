@@ -256,7 +256,16 @@ func TestAnOlderFileIsBroughtUpToDate(t *testing.T) {
 	if who, err := s.Who("Anna"); err != nil || who != anna {
 		t.Errorf("Anna is %+v, %v", who, err)
 	}
-	if _, _, err := s.Send(direct(t, s, anna, peter), anna, text(1, "Hello")); err != nil {
+	room := direct(t, s, anna, peter)
+	if _, _, err := s.Send(room, anna, text(1, "Hello")); err != nil {
 		t.Error(err)
+	}
+	if err := s.Record(room, anna, "call", "ended", 75); err != nil {
+		t.Error(err)
+	}
+	events, err := s.Events(room, peter.ID, -1)
+	if err != nil || len(events) != 2 || events[0].Call != "" || events[1].Seq != 2 || events[1].From != anna.ID ||
+		events[1].Call != "ended" || events[1].Seconds != 75 {
+		t.Errorf("Peter reads %+v, %v", events, err)
 	}
 }

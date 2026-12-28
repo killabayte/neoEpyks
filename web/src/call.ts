@@ -188,11 +188,11 @@ export class Call {
       update();
     });
     room.on(RoomEvent.Disconnected, (reason) => {
-      // While joining, connect() itself reports the failure.
-      if (this.#over || this.#since === 0) return;
-      // The page is being closed or loaded again. The server gives it time to come back.
-      if (reason === DisconnectReason.CLIENT_INITIATED) return;
-      this.lost(reason === DisconnectReason.DUPLICATE_IDENTITY);
+      // When the page is closed or loaded again, the server gives it time to come back.
+      if (this.#over || reason === DisconnectReason.CLIENT_INITIATED) return;
+      const elsewhere = reason === DisconnectReason.DUPLICATE_IDENTITY;
+      // While joining, connect() itself reports any other failure.
+      if (elsewhere || this.#since !== 0) this.lost(elsewhere);
     });
   }
 

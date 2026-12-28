@@ -109,7 +109,7 @@ func (h *household) lines(one, two string) string {
 		if event.From == h.who[two].ID {
 			from = two
 		}
-		lines = append(lines, from+event.Payload)
+		lines = append(lines, from+" "+event.Call)
 	}
 	return fmt.Sprintf("%s %d %d", strings.Join(lines, " "), h.unread(one, two), h.unread(two, one))
 }
@@ -164,10 +164,10 @@ func TestOutcomes(t *testing.T) {
 		do   func(id string)
 		want string // the lines, what is news for the caller and for the other
 	}{
-		{func(id string) { h.act("a1", id, "end") }, `{"call":"cancelled"} 0 1`},
-		{func(id string) { h.act("c4", id, "end") }, `{"call":"declined"} 0 0`},
-		{func(id string) { h.act("b2", id, "answer"); h.act("a1", id, "end") }, `{"call":"ended"} 0 0`},
-		{func(id string) { h.act("b2", id, "answer"); h.act("b2", id, "end") }, `{"call":"ended"} 0 0`},
+		{func(id string) { h.act("a1", id, "end") }, ` cancelled 0 1`},
+		{func(id string) { h.act("c4", id, "end") }, ` declined 0 0`},
+		{func(id string) { h.act("b2", id, "answer"); h.act("a1", id, "end") }, ` ended 0 0`},
+		{func(id string) { h.act("b2", id, "answer"); h.act("b2", id, "end") }, ` ended 0 0`},
 	} {
 		view, code := h.call("a1", "b2")
 		if code != 200 || view.Incoming || view.Answered || view.Person != h.who["b2"].ID {
@@ -223,8 +223,8 @@ func TestOutcomes(t *testing.T) {
 	h.store.Send(room, h.who["a1"], store.Message{ID: "news", Version: 1})
 	view, _ = h.call("a1", "b2")
 	h.act("b2", view.ID, "end")
-	if got := h.unread("b2", "a1"); got == 0 {
-		t.Error("a declined call hides an unread message")
+	if got := h.unread("b2", "a1"); got != 1 {
+		t.Errorf("%d unread after one message and a declined call", got)
 	}
 }
 
@@ -233,8 +233,11 @@ func TestOnlyTheTwoDevicesGetIn(t *testing.T) {
 	h.join("c4", h.who["b2"].ID)
 	h.join("d5", h.who["a1"].ID)
 	view, _ := h.call("a1", "b2")
-	if code := h.act("a1", view.ID, "join"); code != 404 {
-		t.Errorf("in before the answer: %d", code)
+	for name, want := range map[string]int{"a1": 200, "b2": 404} {
+		var in struct{ Grant string }
+		if code := h.ask(name, "POST", "/api/calls/"+view.ID+"/join", map[string]string{}, &in); code != want || in.Grant != "" {
+			t.Errorf("%s before the answer: %d, %q", name, code, in.Grant)
+		}
 	}
 	if code := h.act("c4", view.ID, "answer"); code != 200 {
 		t.Fatalf("answer: %d", code)
@@ -290,7 +293,7 @@ func TestBusy(t *testing.T) {
 		}
 		h.act("b2", first.ID, "answer")
 	}
-	if got, want := h.lines("e3", "b2"), `e3{"call":"busy"} e3{"call":"busy"} 0 2`; got != want {
+	if got, want := h.lines("e3", "b2"), `e3 busy e3 busy 0 2`; got != want {
 		t.Errorf("%s, want %s", got, want)
 	}
 	if h.act("a1", first.ID, "end"); h.current("b2") != nil {
@@ -351,11 +354,11 @@ func TestAnswerRacesTheEnd(t *testing.T) {
 		}
 		room, _ := h.store.Direct(h.who["a1"].ID, h.who["b2"].ID)
 		events, _ := h.store.Events(room, h.who["a1"].ID, int64(i))
-		want := `{"call":"cancelled"}`
+		want := "cancelled"
 		if answered {
-			want = `{"call":"ended"}`
+			want = "ended"
 		}
-		if len(events) != 1 || events[0].Payload != want || events[0].ID != view.ID {
+		if len(events) != 1 || events[0].Call != want || events[0].ID != view.ID {
 			t.Fatalf("answers %v left %+v", codes, events)
 		}
 		seen[want]++
@@ -378,7 +381,7 @@ func TestNobodyAnswers(t *testing.T) {
 	if took := time.Since(began); took < 300*time.Millisecond {
 		t.Errorf("stopped after %v", took)
 	}
-	eventually(t, "missed", func() bool { return h.lines("a1", "b2") == `a1{"call":"missed"} 0 1` })
+	eventually(t, "missed", func() bool { return h.lines("a1", "b2") == `a1 missed 0 1` })
 	if code := h.act("b2", view.ID, "answer"); code != 404 {
 		t.Errorf("answered too late: %d", code)
 	}
@@ -390,6 +393,8 @@ func TestASideThatIsGoneEndsTheCall(t *testing.T) {
 	anna, peter := listen(h.open("a1", pageOf("a1"))), listen(h.open("b2", pageOf("b2")))
 	view, _ := h.call("a1", "b2")
 	h.act("b2", view.ID, "answer")
+	h.act("b2", view.ID, "join")
+	h.act("a1", view.ID, "join")
 
 	// A page that comes back in time keeps its call, also more than once.
 	for range 3 {
@@ -405,17 +410,73 @@ func TestASideThatIsGoneEndsTheCall(t *testing.T) {
 	listen(h.open("b2", pageOf("ff")))
 	peter.CloseNow()
 	eventually(t, "the call ends", func() bool { return h.current("a1") == nil })
-	eventually(t, "the line", func() bool { return strings.HasPrefix(h.lines("a1", "b2"), `a1{"call":"ended"`) })
+	eventually(t, "the line", func() bool { return strings.HasPrefix(h.lines("a1", "b2"), "a1 ended") })
 
 	// It takes over when it joins.
 	view, _ = h.call("a1", "b2")
 	h.act("b2", view.ID, "answer")
+	h.act("a1", view.ID, "join")
 	if code := h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]string{"page": pageOf("ff")}, nil); code != 200 {
 		t.Fatalf("taking over: %d", code)
 	}
 	time.Sleep(600 * time.Millisecond)
 	if h.current("a1") == nil {
 		t.Error("the call ended although another window holds it")
+	}
+}
+
+// Both pages are open, but one of them never gets into the room: its microphone waits for a permission, or the answer
+// about the new call got lost.
+func TestASideThatNeverJoinsEndsTheCall(t *testing.T) {
+	hurry(t, pace{time.Hour, time.Hour, time.Hour, 300 * time.Millisecond, 10 * time.Millisecond})
+	h := newHousehold(t, "a1", "b2")
+	listen(h.open("a1", pageOf("a1")))
+	listen(h.open("b2", pageOf("b2")))
+	for _, name := range []string{"a1", "b2"} {
+		view, _ := h.call("a1", "b2")
+		h.act("b2", view.ID, "answer")
+		h.act(name, view.ID, "join")
+		if h.current("b2") == nil {
+			t.Fatal("ended at once")
+		}
+		eventually(t, "the call ends", func() bool { return h.current("a1") == nil && h.current("b2") == nil })
+	}
+}
+
+// Windows of one browser: the last one that joined holds the call, and trouble in another one does not end it.
+func TestWindows(t *testing.T) {
+	h := newHousehold(t, "a1", "b2")
+	view, _ := h.call("a1", "b2")
+	in := func(what, page string) {
+		t.Helper()
+		if code := h.ask("a1", "POST", "/api/calls/"+view.ID+"/"+what, map[string]string{"page": page}, nil); code != 200 {
+			t.Fatalf("%s: %d", what, code)
+		}
+	}
+	second := h.open("a1", pageOf("ff"))
+	second.Read(t.Context()) // its first word, so the server knows it
+	listen(second)
+	for _, ringing := range []bool{true, false} {
+		in("join", pageOf("a1"))
+		in("join", pageOf("ff"))
+		in("end", pageOf("a1"))
+		if seen := h.current("a1"); seen == nil || seen.Page != pageOf("ff") || seen.Answered == ringing {
+			t.Errorf("a1 sees %+v", seen)
+		}
+		h.act("b2", view.ID, "answer")
+	}
+	if seen := h.current("b2"); seen == nil || seen.Page != pageOf("b2") {
+		t.Errorf("b2 sees %+v", seen)
+	}
+	in("end", pageOf("ff"))
+	if h.current("b2") != nil {
+		t.Error("the window that holds the call cannot end it")
+	}
+	// The window from before the reload is gone, so nobody else holds this one.
+	view, _ = h.call("a1", "b2")
+	in("end", pageOf("ee"))
+	if h.current("b2") != nil {
+		t.Error("it rings on although the only window has a problem")
 	}
 }
 

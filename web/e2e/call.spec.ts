@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { button, contact, couple, enter, everybodyLeaves, heard, invite, listed, messages, pair, write } from "./people";
+import { button, contact, couple, enter, everybodyLeaves, heard, invite, line, listed, messages, pair, write } from "./people";
 import { db } from "../playwright.config";
 
 // Nobody calls look() here: calls appear by themselves.
@@ -156,6 +156,60 @@ test("a reloaded page returns to the call or ends it", async ({ browser }) => {
     await expect(messages(page)).toHaveText(["Today", /^Call ·/]);
     await expect(page.getByText(/^In a call with/)).toHaveCount(0);
   }
+});
+
+test("another window takes over a call that still rings", async ({ browser }) => {
+  const [one, two] = await couple(browser, "Nadia", "Bronislav");
+  await watchMicrophones(one);
+  await button(one, "Call").click();
+  await expect(button(two, "Answer")).toBeVisible();
+  const tab = await one.context().newPage();
+  await tab.goto("/");
+  // A window that cannot take it over changes nothing.
+  await tab.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("", "NotAllowedError"));
+  });
+  await button(tab, "Return to the call").click();
+  await button(tab, "Back to the conversation").click();
+  await expect(tab.getByText(/^In a call with Bronislav/)).toBeVisible();
+  await expect(status(one, "Calling…")).toBeVisible();
+  await tab.reload();
+  await button(tab, "Return to the call").click();
+  await expect(status(tab, "Calling…")).toBeVisible();
+  await expect(one.getByText(/^In a call with Bronislav/)).toBeVisible();
+  expect(await microphone(one)).toEqual(["ended"]);
+  await button(two, "Answer").click();
+  await expect.poll(() => heard(tab)).toBeGreaterThan(0.0001);
+  await expect.poll(() => heard(two)).toBeGreaterThan(0.0001);
+  await expect(one.getByText(/^In a call with Bronislav/)).toBeVisible();
+});
+
+test("without a microphone a reloaded page stops the ringing", async ({ browser }) => {
+  const [one, two] = await couple(browser, "Galina", "Zakhar");
+  await button(one, "Call").click();
+  await expect(button(two, "Answer")).toBeVisible();
+  await one.context().clearPermissions();
+  await one.reload();
+  await button(one, "Return to the call").click();
+  await expect(one.getByRole("heading")).toHaveText("The microphone is not available");
+  await expect(button(two, "Answer")).toHaveCount(0);
+  await button(one, "Back to the conversation").click();
+  await expect(messages(one)).toHaveText(["Today", /^You cancelled the call/]);
+});
+
+test("a caller who loses the connection does not ring forever", async ({ browser }) => {
+  const [one, two] = await couple(browser, "Elena", "Stepan");
+  await one.clock.install();
+  const net = await line(one);
+  await watchMicrophones(one);
+  await button(one, "Call").click();
+  await expect(button(two, "Answer")).toBeVisible();
+  await net.disconnect();
+  await one.clock.fastForward(30_000);
+  await expect(status(one, "Calling…")).toBeVisible();
+  await one.clock.fastForward(6_000);
+  await expect(one.getByRole("heading")).toHaveText("The call was interrupted");
+  expect(await microphone(one)).toEqual(["ended"]);
 });
 
 test("a call that cannot connect is explained and ends", async ({ browser }) => {

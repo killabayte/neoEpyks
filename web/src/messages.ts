@@ -10,6 +10,9 @@ export interface Event {
   /** Only clients look inside. */
   payload: string;
   at: number;
+  /** Not a message: what became of a call from that account, as the server wrote it down. */
+  call?: "ended" | "declined" | "cancelled" | "missed" | "busy";
+  seconds?: number;
 }
 
 /** "refused": the same request will never succeed. "unreachable": it may, later. */
@@ -39,16 +42,6 @@ export function textOf({ version, payload }: { version: number; payload: string 
     // Not for this version.
   }
   return undefined;
-}
-
-/** A call, as the server wrote it down. */
-export interface PastCall {
-  call: "ended" | "declined" | "cancelled" | "missed" | "busy";
-  seconds?: number;
-}
-
-export function callOf({ version, payload }: { version: number; payload: string }): PastCall | undefined {
-  return version === 2 ? JSON.parse(payload) : undefined;
 }
 
 export interface Pending {

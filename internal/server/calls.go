@@ -2,7 +2,6 @@ package server
 
 import (
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -39,6 +38,7 @@ type side struct {
 	device  store.Session
 	page    string    // the window that holds the call
 	there   time.Time // when that window was last connected
+	joined  bool      // it got into the LiveKit room at least once
 }
 
 func (s *side) take(device store.Session, page string) {
@@ -62,10 +62,11 @@ type callView struct {
 	Person   string `json:"person"` // the other account
 	Incoming bool   `json:"incoming"`
 	Answered bool   `json:"answered"`
+	Page     string `json:"page,omitempty"` // the window of this device that holds the call
 }
 
 func (c *call) view(me store.Session) *callView {
-	view := callView{ID: c.id, Person: c.callee.account, Answered: !c.answered.IsZero()}
+	view := callView{ID: c.id, Person: c.callee.account, Answered: !c.answered.IsZero(), Page: c.of(me).page}
 	if me.ID == c.callee.account {
 		view.Person, view.Incoming = c.caller.account, true
 	}
@@ -163,13 +164,18 @@ func (p people) answerCall(w http.ResponseWriter, r *http.Request, me store.Sess
 	})
 }
 
-// joinCall lets one window of each side into the LiveKit room of the call. The latest one holds the call.
+// joinCall gives the call to a window of a device that takes part. After the answer it is let into the LiveKit room.
+// The window that held the call before learns that it does not any more.
 func (p people) joinCall(w http.ResponseWriter, r *http.Request, me store.Session) {
 	p.inCall(w, r, me, func(c *call, my *side, page string) (any, error) {
-		if c.answered.IsZero() {
+		if c.answered.IsZero() && my == &c.callee {
 			return nil, errNoCall
 		}
 		my.take(me, page)
+		if c.answered.IsZero() {
+			return struct{}{}, nil
+		}
+		my.joined = true
 		grant, err := p.calls.media.Grant(c.id, me.Device, me.Name)
 		return map[string]string{"grant": grant}, err
 	})
@@ -198,10 +204,18 @@ func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
 	answer(w, result, err)
 }
 
-// endCall cancels, declines or hangs up, whatever the moment makes of it. A call that is over stays over.
+// endCall cancels, declines or hangs up, whatever the moment makes of it. A call that is over stays over. A window
+// that names itself had a problem, and that does not end a call which another open window holds.
 func (p people) endCall(w http.ResponseWriter, r *http.Request, me store.Session) {
+	var body struct{ Page string }
+	if !read(w, r, &body) {
+		return
+	}
 	p.calls.mu.Lock()
 	c, my, err := p.calls.find(r.PathValue("call"), me)
+	if err == nil && body.Page != "" && my.page != body.Page && p.hub.shows(my.page) {
+		err = errNoCall
+	}
 	outcome := "ended"
 	if err == nil {
 		p.calls.remove(c)
@@ -237,6 +251,10 @@ func (p people) watch(c *call) {
 			} else if !c.answered.IsZero() && time.Since(side.there) > p.pace.miss {
 				outcome = "ended"
 			}
+			// Perhaps nobody answers the browser's question about the microphone.
+			if !c.answered.IsZero() && !side.joined && time.Since(c.answered) > p.pace.miss {
+				outcome = "ended"
+			}
 		}
 		if outcome != "" {
 			p.calls.remove(c)
@@ -252,16 +270,11 @@ func (p people) watch(c *call) {
 // record writes the line of a call into the conversation, in the name of the caller. The call was removed before, so
 // nobody else touches it.
 func (p people) record(c *call, outcome string) {
-	line := struct {
-		Call    string `json:"call"`
-		Seconds int    `json:"seconds,omitempty"`
-	}{Call: outcome}
+	seconds := 0
 	if !c.answered.IsZero() {
-		line.Seconds = int(time.Since(c.answered).Seconds())
+		seconds = int(time.Since(c.answered).Seconds())
 	}
-	payload, _ := json.Marshal(line)
-	news := outcome != "ended" && outcome != "declined"
-	if err := p.store.Record(c.room, c.caller.device, store.Message{ID: c.id, Version: 2, Payload: string(payload)}, news); err != nil {
+	if err := p.store.Record(c.room, c.caller.device, c.id, outcome, seconds); err != nil {
 		log.Printf("call: %v", err)
 	}
 	p.tell(c)

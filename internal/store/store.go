@@ -58,7 +58,9 @@ CREATE TABLE events ( -- append-only
 	committed_at     INTEGER NOT NULL, -- milliseconds
 	PRIMARY KEY (room_id, seq),
 	UNIQUE (sender_device_id, message_id)
-) STRICT;`}
+) STRICT;`, `
+ALTER TABLE events ADD COLUMN call TEXT; -- what became of a call, written by the server. NULL is a message
+ALTER TABLE events ADD COLUMN seconds INTEGER;`}
 
 // Create opens the household and starts a new one if the file is missing.
 func Create(path string) (*Store, error) {

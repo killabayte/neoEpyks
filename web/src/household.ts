@@ -16,6 +16,8 @@ export interface Ring {
   person: string;
   incoming: boolean;
   answered: boolean;
+  /** The window of this device that holds it. */
+  page?: string;
 }
 
 export interface Home {

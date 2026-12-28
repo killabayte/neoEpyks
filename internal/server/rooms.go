@@ -31,8 +31,7 @@ func (p people) send(w http.ResponseWriter, r *http.Request, me store.Session) {
 	if !read(w, r, &m) {
 		return
 	}
-	// Version 2 is the line of a call. Only the server writes it.
-	if !randomID.MatchString(m.ID) || m.Version != 1 {
+	if !randomID.MatchString(m.ID) || m.Version < 1 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
