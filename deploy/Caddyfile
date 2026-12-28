@@ -1,0 +1,14 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+	log {
+		# When neod does not answer, these write down the address of the request, and with it the grant for a call.
+		exclude http.log.error http.handlers.reverse_proxy
+	}
+}
+
+{$DOMAIN} {
+	reverse_proxy neod:8080
+}

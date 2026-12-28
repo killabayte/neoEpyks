@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,7 +17,7 @@ const defaultDB = "neoepyks.db"
 func invite(args []string) error {
 	flags := flag.NewFlagSet("invite", flag.ExitOnError)
 	db := flags.String("db", defaultDB, "file of the running server")
-	base := flags.String("url", "http://localhost:8080", "address people open")
+	base := flags.String("url", cmp.Or(os.Getenv("NEOD_URL"), "http://localhost:8080"), "address people open, also from NEOD_URL")
 	language := flags.String("language", "", "first language of the pages, en or ru (default: the browser's)")
 	account := flags.String("account", "", "add a browser to this person instead of inviting somebody new")
 	flags.Parse(args)
