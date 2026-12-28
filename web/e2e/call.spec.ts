@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { button, contact, couple, enter, everybodyLeaves, heard, invite, line, listed, messages, pair, write } from "./people";
+import { button, contact, couple, enter, everybodyLeaves, heard, invite, line, listed, look, messages, pair, write } from "./people";
 import { db } from "../playwright.config";
 
 // Nobody calls look() here: calls appear by themselves.
@@ -255,7 +255,9 @@ test("a window that lost the call is not heard and does not take it back", async
   release();
   await thrownOut.opened; // LiveKit let the first one in
   expect(await heard(two)).toBeLessThan(0.000001);
-  await expect(button(one, "Hang up")).toHaveCount(1); // of the bar, it was refused
+  await expect(button(one, "Hang up")).toHaveCount(0); // it was refused
+  await one.unroute("**/api/home");
+  await look(one);
   await expect(button(one, "Return to the call")).toBeVisible();
   back.open();
   await expect.poll(() => heard(tab)).toBeGreaterThan(0.0001);
@@ -296,6 +298,31 @@ test("hanging up reaches the server in the end", async ({ browser }) => {
   await expect(messages(bob)).toHaveText(["Today", /^Call ·/]);
   await expect(messages(alice)).toHaveText(["Today", /^Call ·/]);
   expect(attempts).toBe(3);
+});
+
+test("a call whose beginning got lost does not ring on", async ({ browser }) => {
+  const [one, two] = await couple(browser, "Aglaya", "Nikon");
+  let lose = () => {};
+  await one.route("**/api/calls", async (route) => {
+    await route.fetch();
+    await new Promise<void>((resolve) => (lose = resolve));
+    await route.abort();
+  });
+  // She hangs up before the page knows that it rings.
+  await button(one, "Call").click();
+  await expect(button(two, "Answer")).toBeVisible();
+  await button(one, "Hang up").click();
+  await expect(messages(one)).toHaveText(["Today", /^You cancelled the call/]);
+  await expect(button(two, "Answer")).toHaveCount(0);
+  lose();
+  // Now she waits.
+  await button(one, "Call").click();
+  await expect(button(two, "Answer")).toBeVisible();
+  lose();
+  await expect(one.getByRole("heading")).toHaveText("The call was interrupted");
+  await expect(button(two, "Answer")).toHaveCount(0);
+  await button(one, "Back to the conversation").click();
+  await expect(messages(one)).toHaveCount(3);
 });
 
 test("a page without a connection stops showing that somebody calls", async ({ browser }) => {

@@ -42,7 +42,7 @@ export class Phone {
 
   /** A call that rings for this person, or that another window holds. */
   other({ call, asked }: Home): Ring | undefined {
-    if (!call || this.held || asked < (this.over.get(call.id) ?? 0)) return undefined;
+    if (!call || this.held || call.page === page || asked < (this.over.get(call.id) ?? 0)) return undefined;
     return call.answered || call.id !== this.expired ? call : undefined;
   }
 
@@ -98,6 +98,8 @@ export class Phone {
       };
     }
     const { held } = this;
+    // The server gave this window a call, but the answer got lost, and perhaps the person hung up before.
+    if (!held && call?.page === page && asked >= (this.over.get(call.id) ?? 0)) return void this.end(call);
     if (!held || asked < held.known) return;
     if (call?.id !== held.id || call!.page !== page) this.drop(); // over, or in another window
     else if (call!.answered) void this.join(held);
@@ -106,7 +108,8 @@ export class Phone {
   hangUp(): void {
     const { held } = this;
     this.drop();
-    if (held?.id) void this.end({ id: held.id, page: held.from });
+    // Without an ID the server may know the call all the same, and then follow() ends it.
+    void (held?.id ? this.end({ id: held.id, page: held.from }) : this.refresh());
   }
 
   /**
