@@ -2,7 +2,7 @@
 
 An open-source family messenger in the spirit of the old Skype, on your own server: messages, calls and screen sharing for a small circle of people, with no phone number and no vendor account.
 
-**Status: the first steps of the [MVP](docs/MVP.md).** On one computer everything works together: people join through an invitation link, write to each other, call each other and read a document that one of them shows. It is not ready for family use: the next [issues](https://github.com/killabayte/neoEpyks/milestone/1) bring it to a server on the internet and add backups.
+**Status: the first steps of the [MVP](docs/MVP.md).** On one computer everything works together: people join through an invitation link, write to each other, call each other and read a document that one of them shows. It is not ready for family use: the next [issues](https://github.com/killabayte/neoEpyks/milestone/1) bring it to a server on the internet.
 
 > This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.
 
@@ -29,7 +29,7 @@ While `make dev` runs, these commands work in a second terminal in this folder, 
 | `neod invite` | Invites somebody new. `-language en` or `-language ru` chooses the first language of the pages, the person can change it. `-url` is the address of the server |
 | `neod invite -account ID` | Adds one more browser to somebody who is already in, or brings them back after they lost theirs |
 | `neod revoke` | Lists everybody with the IDs of their accounts and browsers |
-| `neod revoke DEVICE` | Signs that browser out for good |
+| `neod revoke DEVICE` | Signs that browser out |
 
 The people and their messages are kept in `neoepyks.db`, which `make dev` creates in this folder. The local trial is tested in Chrome. Without HTTPS some browsers, for example Safari, do not keep the session.
 
@@ -50,6 +50,18 @@ Calls ring only while the page is open, and a browser may keep a page silent unt
 **Show my screen** opens the browser's own picker: choose the window with the document. One screen is shown at a time. If the other person is showing theirs, yours takes its place, and they can take over again in the same way. If the page of the person who shows is loaded again or loses its connection, their screen is not shown any more until they press the button again. On macOS the system may first ask you to allow the browser to record the screen. A browser without screen capture, today for example Chrome on Android, can only watch ([browser support](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia#browser_compatibility)).
 
 The reader can enlarge the document with the buttons, with two fingers or with Ctrl and the wheel, move it with a finger, the mouse or the scroll bars, and fill the whole screen where the browser supports it.
+
+## Back up and move a household
+
+`neod backup ~/family.db` saves the household in one new file, even while the server is running. Keep it private. Anybody with the file can read the messages. Never copy the running database by hand.
+
+To move, stop the old server before the final backup and leave it stopped. Take the backup to the new host. Before starting the new server, run `neod restore ~/family.db` in a folder without a database. Compare the numbers of people and messages with those printed by `backup`. If the restore fails, do not start the server yet: without a database it begins an empty household.
+
+Both commands use `neoepyks.db` by default. Put `-db FILE` before the name of the backup to choose another database.
+
+A restore brings back the household as it was at the time of the backup. Later messages are lost. Browsers signed out since then may be signed in again. Before starting the server, check `neod revoke` and sign them out again with `neod revoke DEVICE`. Unused invitations are cancelled.
+
+At the same address, browsers that still have a valid session stay signed in. If the hostname changes, give each browser a new link with `neod invite -url https://NEW-HOST -account ID`. Messages still waiting in a browser stay at the old address.
 
 ## Development
 
