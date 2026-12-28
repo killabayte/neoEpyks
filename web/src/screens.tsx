@@ -119,7 +119,7 @@ export function ProblemPage({ problem, retry, redial, back }: {
 }) {
   const [title, advice] = t.problems[problem];
   const icons = {
-    "no-link": "link", invitation: "link", microphone: "micOff", network: "network", server: "network",
+    "no-link": "link", invitation: "link", microphone: "micOff", network: "network", media: "network", server: "network",
     elsewhere: "phone", "signed-out": "link",
   } as const;
   return (

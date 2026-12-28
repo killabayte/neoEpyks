@@ -9,11 +9,20 @@ export const db = "../.bin/e2e/neoepyks.db";
 
 export const documentTitle = "Letter to the building association";
 
+/** The STUN server that LiveKit on this port names to the pages. Nobody answers there, see dev/livekit.yaml. */
+export const stun = (port: number) => `127.0.0.1:${port}`;
+
 /** The environment of a LiveKit server on this port. Its media go through the second port after it. */
 export const livekit = (port: number) => ({
   LIVEKIT_CONFIG: `port: ${port}
 bind_addresses: [127.0.0.1]
-rtc: { udp_port: ${port + 2}, tcp_port: 0, ips: { includes: [127.0.0.0/8] }, node_ip: 127.0.0.1, enable_loopback_candidate: true }
+rtc:
+  udp_port: ${port + 2}
+  tcp_port: 0
+  ips: { includes: [127.0.0.0/8] }
+  node_ip: 127.0.0.1
+  enable_loopback_candidate: true
+  stun_servers: ["${stun(port)}"]
 logging: { level: warn }
 `,
   LIVEKIT_KEYS: `${keys.LIVEKIT_API_KEY}: ${keys.LIVEKIT_API_SECRET}`,

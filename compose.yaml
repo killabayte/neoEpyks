@@ -1,7 +1,7 @@
 # The household on a server with a public address. README.md says how to start it.
 services:
   caddy:
-    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    build: ./deploy
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN:?}
@@ -26,14 +26,23 @@ services:
     user: 65532:65532
     environment:
       LIVEKIT_KEYS: "neod: ${LIVEKIT_API_SECRET:?}"
-      # Its own port 7880 stays inside. Browsers reach it only through neod, which lets nobody in without a call.
+      # Port 7880 stays inside Docker. neod forwards only the signalling requests. LiveKit checks the grant that neod
+      # gave the caller.
       LIVEKIT_CONFIG: |
         port: 7880
         rtc:
           udp_port: 7882
           tcp_port: 7881
           node_ip: ${PUBLIC_IP:?}
-    ports: ["7881:7881", "7882:7882/udp"]
+          # Without this, LiveKit can give browsers public STUN servers when it asks them to try TURN over TLS alone.
+          stun_servers: ["${PUBLIC_IP:?}:443"]
+        turn:
+          enabled: true
+          domain: turn.${DOMAIN:?}
+          tls_port: 5349
+          external_tls: true
+          udp_port: 443
+    ports: ["7881:7881", "7882:7882/udp", "443:443/udp"]
     # On some errors it writes down connection descriptions at any level.
     logging: { driver: none }
 

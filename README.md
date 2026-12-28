@@ -2,7 +2,7 @@
 
 An open-source family messenger in the spirit of the old Skype, on your own server: messages, calls and screen sharing for a small circle of people, with no phone number and no vendor account.
 
-**Status: [MVP](docs/MVP.md) in progress.** On one computer people can join, write to each other, talk and share a screen. You can now install the same messenger on a server. We still have to try a call between two different networks ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)) and make calls work on networks that block the usual media ports ([issue 3](https://github.com/killabayte/neoEpyks/issues/3)). It is not ready for everyday family use yet.
+**Status: [MVP](docs/MVP.md) in progress.** On one computer people can join, write to each other, talk and share a screen. You can also install the messenger on a server. In a local network test, calls carried sound in both directions even when only TCP port 443 was open. We still have to try a call between two different networks ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)) and check that people can understand each other through the relay ([issue 3](https://github.com/killabayte/neoEpyks/issues/3)). It is not ready for everyday family use yet.
 
 > This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.
 
@@ -16,26 +16,28 @@ make dev
 
 The first run builds the web client, `neod` and a pinned [LiveKit](https://github.com/livekit/livekit) server into this folder. Then press Enter twice for two invitations and open each one in its own browser or browser profile. Everybody enters a name, chooses the other person in the contacts and writes or calls. Use headphones, or the two pages will hear each other.
 
-Everything listens on this computer only. The local trial has no HTTPS. The pages, the messages and the call signalling travel unencrypted inside your computer. The sound and the shared screen are encrypted. The [server installation](#put-it-on-a-server) uses HTTPS.
+Everything listens on this computer only. The local trial has no HTTPS. The pages, the messages and the call signalling travel unencrypted inside your computer. The sound and the shared screen are encrypted. The [server installation](#put-it-on-a-server) uses HTTPS. The local trial has no call relay. Both people use the same computer.
 
 ## Put it on a server
 
-Start with a fresh Ubuntu 24.04 LTS server with a public IPv4 address and 2 GB of memory. The server builds the messenger itself.
+Start with a fresh Ubuntu 24.04 LTS server with a public IPv4 address and 2 GB of memory. The server builds the messenger and Caddy itself. The first build can take several minutes.
 
-Choose a name, for example `call.example.org`. Give it a DNS A record pointing to the server's public address. Leave the DNS proxy off and do not add an AAAA record unless IPv6 works on the server.
+Choose a name for the messenger, for example `call.example.org`. The call relay needs a second name, `turn.call.example.org`. Give **both names** a DNS A record pointing to the same public IPv4 address. Leave the DNS proxy off. Use IPv4 only for this installation.
 
-In the provider's firewall, allow SSH from your address and these ports from the internet:
+In the provider's firewall, allow SSH from your address and the following ports from the internet.
 
 | Ports | For |
 | --- | --- |
-| TCP 80 and 443 | The website and its certificate |
-| UDP 7882 and TCP 7881 | Sound and screen sharing |
+| TCP 80 | Certificates and the redirect to HTTPS |
+| TCP 443 | The website, call signalling and the call relay over TLS |
+| UDP 443 | The call relay over UDP and address discovery |
+| UDP 7882 and TCP 7881 | Sound and screen sharing without the relay |
 
-Leave outgoing connections open. Wait until the name points to the server. Sign in over SSH as root and run:
+Leave outgoing connections open. Wait until both names point to the server. Sign in over SSH as root and run the following commands.
 
 ```sh
 apt update
-apt install -y git openssl nano docker.io docker-buildx docker-compose-v2
+apt install -y git openssl nano python3 docker.io docker-buildx docker-compose-v2
 git clone https://github.com/killabayte/neoEpyks.git
 cd neoEpyks
 umask 077
@@ -44,20 +46,30 @@ openssl rand -hex 32
 nano .env
 ```
 
-Fill in the name, the public address and the secret printed by `openssl`. Save with Ctrl+O, Enter and Ctrl+X. Keep `.env` private.
+Put the name people will open in their browser in `DOMAIN`, for example `call.example.org`. The installation adds `turn.` to that name for the relay. Fill in the public IPv4 address and the secret printed by `openssl`. Save with Ctrl+O, Enter and Ctrl+X. Keep `.env` private.
 
 ```sh
 docker compose up -d --build
 docker compose ps
 ```
 
-All three services should be running. Caddy gets and renews the certificate. Open `https://call.example.org` with your own name in place of the example. Wait for the page to open without a certificate warning before inviting anybody.
+All three services should be running. Caddy gets and renews the certificates for both names. Open `https://call.example.org` with your own name in place of the example. Wait for the page to open without a certificate warning.
+
+Check the relay as well. Use the same name as in `DOMAIN`.
+
+```sh
+python3 deploy/check-turn.py call.example.org
+```
+
+Wait for all three checks to say `OK` before inviting anybody. The first one shows the address of your names. It must be the same as `PUBLIC_IP` in `.env`. If the second name is missing, the website and calls on many networks can still work. People on more restrictive networks may be unable to call. On the server itself the check cannot see the provider's firewall. Run it once more on another computer with Python 3, if you have one.
+
+Invite yourself first.
 
 ```sh
 docker compose exec neod /neod invite
 ```
 
-Open the link yourself. Run the command again and send the second link privately to the other person. Keep both pages open and call.
+Open the link. Run the command again and send the second link privately to the other person. Keep both pages open and call.
 
 While the server is running, put `docker compose exec neod /neod` in place of `neod` in the commands below.
 
@@ -94,6 +106,8 @@ docker compose run --rm --no-deps neod revoke DEVICE
 
 Make a backup first. An update ends any calls in progress.
 
+If you installed an earlier version without the relay, add the second DNS record and open UDP port 443 before updating. See [Put it on a server](#put-it-on-a-server).
+
 ```sh
 cd /root/neoEpyks
 git pull --ff-only
@@ -101,7 +115,13 @@ docker compose up -d --build --force-recreate
 docker compose ps
 ```
 
+Open the website and run the relay check again.
+
 Docker keeps the household and the certificates in separate volumes. Never run `docker compose down -v`. It deletes both.
+
+### Who can use the relay
+
+LiveKit gives people temporary relay credentials when they join an answered call. Someone with these credentials can also send UDP traffic through your server to other public addresses. An existing relay connection can outlast the call. Invite only people you trust.
 
 ## Invite people
 
@@ -128,7 +148,11 @@ New messages appear by themselves, and the title of the tab counts them. They ma
 
 The green button in a conversation calls. It rings for 30 seconds on every page that the other person has open, and the first one that answers has the call. A call ends for both when one hangs up, and what became of it stands in the conversation: how long it was, declined, busy or missed.
 
-A short loss of the connection heals by itself, and the page says that it reconnects. If a call breaks for good, the page says so and offers to call again with one press.
+The browser tries to reach the server directly. If the network blocks the usual ports, it can send sound and the shared screen through a relay on the same server, including over TLS on TCP port 443. Some networks block even this route.
+
+If the call cannot connect, try another network, for example mobile data instead of Wi-Fi. You can still send a message if the website works.
+
+During a call, a short loss of the connection can heal by itself. The page says when it is reconnecting. Sound may be absent for a while. If the call ends, you can call again with one press.
 
 Calls ring only while the page is open, and a browser may keep a page silent until somebody has clicked in it once. A restart of the server ends all calls, without a line about them.
 
@@ -153,7 +177,7 @@ At the same address, browsers that still have a valid session stay signed in. If
 | Command | What it does |
 | --- | --- |
 | `make test` | Type-checks and builds the client, then vets and tests the server |
-| `make test-deploy` | Starts the installation for a server on this computer, with volumes of its own, and checks it from outside. Needs Docker |
+| `make test-deploy` | Starts the server installation on this computer with volumes of its own. Checks HTTPS, the call relay, the published ports and access to the services. Needs Docker and Python 3 |
 | `make e2e` | Real Chrome profiles accept invitations, leave messages, call each other and read a shared document through a real server and LiveKit |
 
 - [docs/MVP.md](docs/MVP.md): what the MVP is and what it leaves out

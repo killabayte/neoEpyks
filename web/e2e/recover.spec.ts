@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { aliceAndBob, button, call, contact, couple, enter, everybodyLeaves, heard, household, invite, line, look, messages, microphones } from "./people";
+import { aliceAndBob, button, call, contact, couple, enter, everybodyLeaves, heard, household, invite, line, look, messages, microphones, noWay } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -169,6 +169,25 @@ test("a caller learns that the call broke before it began", async ({ browser }) 
   await button(bob, "Decline").click();
   await expect(bob.getByRole("heading", { name: "The microphone" })).toHaveCount(0);
   await expect(messages(alice).last()).toHaveText(/^Declined/);
+});
+
+test("a call that finds no way through the network says so, and works in another network", async ({ browser }) => {
+  test.slow();
+  const [alice, bob] = await aliceAndBob(browser);
+  await noWay(bob, true);
+  await button(alice, "Call").click();
+  await button(bob, "Answer").click();
+  // LiveKit gives the connection 15 seconds.
+  await expect(bob.getByRole("heading")).toHaveText("Couldn’t connect the call", { timeout: 25_000 });
+  await explained(bob, "Couldn’t connect the call");
+  await expect(bob.getByText("Try another network and call again.")).toBeVisible();
+  await interrupted(alice);
+  await expect(alice.getByText("You can call again or send a message.")).toBeVisible();
+
+  await noWay(bob, false);
+  await button(bob, "Call again").click();
+  await button(alice, "Answer").click();
+  await talk(alice, bob);
 });
 
 for (const news of ["comes", "does not come"]) test(`a window whose way in is refused says so when the news ${news}`, async ({ browser }) => {

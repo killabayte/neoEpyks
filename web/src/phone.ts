@@ -2,8 +2,8 @@ import { Call } from "./call";
 import { page, patience, type Home, type Ring } from "./household";
 import { ask } from "./messages";
 
-/** "network": the call broke. "server": neod does not answer. */
-export type Problem = "microphone" | "network" | "server" | "elsewhere";
+/** "network": the call broke. "media": it never connected. "server": neod does not answer. */
+export type Problem = "microphone" | "network" | "media" | "server" | "elsewhere";
 
 /** The server stops the ringing after 30 seconds. A window that does not hear of it has lost the connection. */
 const longestRing = 35_000;
@@ -244,7 +244,9 @@ export class Phone {
       held.joining = false;
       return this.wait(held);
     }
-    if (!(await held.call.join(access.grant))) return this.fail(held, "network");
+    const joined = await held.call.join(access.grant);
+    if (this.held !== held || joined === "stopped") return;
+    if (joined !== "joined") return this.fail(held, joined === "media" ? "media" : "network");
     // The way in can have taken long. Nobody may hear a window that lost the call meanwhile.
     const still = await this.access(held);
     if (this.held !== held) return;

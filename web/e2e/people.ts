@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type WebSocketRoute } from "@playwright/test";
-import { db, keys, livekit, site } from "../playwright.config";
+import { db, keys, livekit, site, stun } from "../playwright.config";
 
 /** Runs a command of the operator. */
 export const neod = (...args: string[]) => execFileSync("../.bin/neod", args, { encoding: "utf8" }).trim();
@@ -53,22 +53,28 @@ export async function fresh(browser: Browser, options?: BrowserContextOptions): 
 /** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), its microphones and its tones. */
 export async function enter(browser: Browser, link: string, name: string, options: BrowserContextOptions = {}): Promise<Page> {
   const context = await fresh(browser, { permissions: ["microphone"], ...options });
-  await context.addInitScript(() => {
+  await context.addInitScript((own) => {
     const all: RTCPeerConnection[] = ((window as any).connections = []);
+    const asked = ((window as any).asked = new Set<string>());
     // A server outside the household would learn who calls and when. The test fails, see everybodyLeaves().
     const inspect = (configuration?: RTCConfiguration) => {
-      const urls = configuration?.iceServers?.flatMap(({ urls }) => urls) ?? [];
-      if (urls.length) setTimeout(() => { throw new Error(`the page asks ${urls}`); });
+      for (const url of configuration?.iceServers?.flatMap(({ urls }) => urls) ?? []) {
+        asked.add(url);
+        if (!own.includes(url)) setTimeout(() => { throw new Error(`the page asks ${url}`); });
+      }
     };
+    // A page with this mark may only use a relay, and here is none. See noWay().
+    const limit = (configuration?: RTCConfiguration): RTCConfiguration =>
+      (window as any).noWay ? { ...configuration, iceTransportPolicy: "relay" } : { ...configuration };
     window.RTCPeerConnection = class extends RTCPeerConnection {
       constructor(configuration?: RTCConfiguration) {
-        super(configuration);
+        super(limit(configuration));
         inspect(configuration);
         all.push(this);
       }
       setConfiguration(configuration?: RTCConfiguration) {
         inspect(configuration);
-        super.setConfiguration(configuration);
+        super.setConfiguration(limit(configuration));
       }
     };
     const microphones: MediaStreamTrack[] = ((window as any).microphones = []);
@@ -85,7 +91,7 @@ export async function enter(browser: Browser, link: string, name: string, option
         return super.createOscillator();
       }
     };
-  });
+  }, [17880, 17890].map((port) => `stun:${stun(port)}`));
   const page = await context.newPage();
   await page.goto(link);
   if (link.includes("device")) await button(page, "Continue on this device").click();
@@ -96,6 +102,9 @@ export async function enter(browser: Browser, link: string, name: string, option
   await expect(page.locator(".profile")).toHaveText(new RegExp(`${name}$`));
   return page;
 }
+
+/** Whether the network of this page lets no call through. The website still works. */
+export const noWay = (page: Page, blocked: boolean) => page.evaluate((x) => void ((window as any).noWay = x), blocked);
 
 /** What the page does by itself when a person returns to it. */
 export const look = (page: Page) => page.evaluate(() => void dispatchEvent(new Event("focus")));
@@ -196,6 +205,8 @@ export async function heard(page: Page): Promise<number> {
 
 /** Tests in one worker share the browser: a forgotten document would be offered to the next test. */
 export async function everybodyLeaves({ browser }: { browser: Browser }): Promise<void> {
+  // A request that a test still holds or reads at its end is no failure.
+  await Promise.all(browser.contexts().flatMap((context) => context.pages()).map((page) => page.unrouteAll({ behavior: "ignoreErrors" })));
   await Promise.all(browser.contexts().map((context) => context.close()));
   const found = [...errors];
   errors.clear();
