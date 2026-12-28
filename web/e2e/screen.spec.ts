@@ -282,8 +282,11 @@ test("an answer that comes late does not bring an old screen back", async ({ bro
   // Alice has the turn and does not hear of it, nor that Bob took it from her.
   await alice.route("**/api/home", (route) => route.abort());
   const answers = await hold(alice, "answers");
+  // Bob has to know of her turn, or he began too early and does not get his.
+  const told = bob.waitForResponse(async (response) => response.url().endsWith("/api/home") && !!(await response.json()).call?.show);
   await show(alice);
   await answers.held;
+  await told;
   await show(bob);
   await expect(sharing(bob)).toBeVisible();
   await alice.unroute("**/api/home");
@@ -509,9 +512,11 @@ test("a presenter whom LiveKit lost leaves no still picture", async ({ browser }
     livekit!.send(Buffer.concat([Buffer.from("62150a130a0f", "hex"), Buffer.from(sid), Buffer.from(value, "hex")]));
   quality("1003"); // lost
   await expect(screen(bob)).toHaveCount(0);
+  await expect(bob.getByText("Reconnecting…")).toBeVisible();
   await expect(button(bob, "Show my screen")).toBeVisible();
   quality("1002"); // excellent
   await expect(screen(bob)).toBeVisible();
+  await expect(bob.getByText("Reconnecting…")).toHaveCount(0);
 });
 
 for (const how of ["a broken line", "a silent line", "no answers"]) test(`with ${how} a screen is not shown for long`, async ({ browser }) => {

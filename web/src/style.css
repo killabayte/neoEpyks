@@ -131,6 +131,16 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 .greeting p, .hint, .privacy { color: #48606d; }
 .entry { margin-top: 2rem; }
 .entry button { min-height: 52px; font-size: 1.15rem; }
+/* After a call that did not work: call again, or go back */
+.recovery {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2rem var(--inset) 0;
+}
+.recovery .round { --disc: 52px; width: var(--disc); height: var(--disc); }
+.recovery .entry { flex: 1; min-width: 0; margin: 0; }
+.recovery .entry span { text-wrap: balance; }
 .hint { display: flex; font-size: 1rem; }
 .entry .hint { margin-top: 1.1rem; }
 .entry input {
@@ -175,6 +185,7 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
   .greeting .portrait, .greeting h1:last-child { grid-row: auto; }
   .greeting .portrait { font-size: 1.7rem; }
   .entry { margin-top: 1.35rem; }
+  .recovery { margin-top: 1.35rem; }
   .entry button { width: 100%; padding-inline: .5rem; }
   .privacy { margin-top: 1.25rem; font-size: .93rem; }
 }
@@ -185,7 +196,7 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
   .greeting { margin-top: 1rem; font-size: 1rem; }
   .greeting .portrait { font-size: 1.4rem; }
   .greeting h1 { font-size: 1.55rem; }
-  .entry, .entry .hint, .privacy { margin-top: .8rem; }
+  .entry, .entry .hint, .privacy, .recovery { margin-top: .8rem; }
   .privacy { padding-top: .7rem; }
 }
 

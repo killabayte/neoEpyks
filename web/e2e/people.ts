@@ -1,10 +1,39 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type WebSocketRoute } from "@playwright/test";
-import { db, site } from "../playwright.config";
+import { db, keys, livekit, site } from "../playwright.config";
 
 /** Runs a command of the operator. */
 export const neod = (...args: string[]) => execFileSync("../.bin/neod", args, { encoding: "utf8" }).trim();
 export const invite = (...options: string[]) => neod("invite", "-db", db, "-url", site, ...options);
+
+/** Starts a program that answers at this port. The returned function kills it. */
+async function run(port: number, program: string, args: string[], env: object): Promise<() => Promise<void>> {
+  const running = spawn(program, args, { stdio: "ignore", env: { ...process.env, ...env } });
+  await expect.poll(() => fetch(`http://127.0.0.1:${port}`).then((r) => r.ok, () => false)).toBe(true);
+  return async () => {
+    if (running.exitCode !== null || running.signalCode !== null) return;
+    const gone = new Promise((resolve) => running.once("exit", resolve));
+    running.kill("SIGKILL");
+    await gone;
+  };
+}
+
+/** A household of its own, whose servers a test can start and stop. */
+export function household(port: number, media = 17880) {
+  const file = join(mkdtempSync(join(tmpdir(), "neoepyks-")), "neoepyks.db");
+  const address = `http://localhost:${port}`;
+  return {
+    file,
+    address,
+    start: () => run(port, "../.bin/neod",
+      ["serve", "-db", file, "-listen", `127.0.0.1:${port}`, "-livekit", `http://127.0.0.1:${media}`], keys),
+    startMedia: () => run(media, "../.bin/livekit-server", [], livekit(media)),
+    invite: () => neod("invite", "-db", file, "-url", address),
+  };
+}
 
 /** The line of `neod revoke` about a person with one device: name, account, device. */
 export const listed = (file: string, name: string) =>
@@ -20,7 +49,7 @@ export async function fresh(browser: Browser, options?: BrowserContextOptions): 
   return context;
 }
 
-/** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), and its tones. */
+/** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), its microphones and its tones. */
 export async function enter(browser: Browser, link: string, name: string, options: BrowserContextOptions = {}): Promise<Page> {
   const context = await fresh(browser, { permissions: ["microphone"], ...options });
   await context.addInitScript(() => {
@@ -30,6 +59,13 @@ export async function enter(browser: Browser, link: string, name: string, option
         super(...args);
         all.push(this);
       }
+    };
+    const microphones: MediaStreamTrack[] = ((window as any).microphones = []);
+    const open = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
+    if (open) navigator.mediaDevices.getUserMedia = async (options) => {
+      const stream = await open(options);
+      microphones.push(...stream.getTracks());
+      return stream;
     };
     const ringing = ((window as any).ringing = new Set<AudioContext>());
     window.AudioContext = class extends AudioContext {
@@ -125,6 +161,10 @@ export async function pair(browser: Browser, options?: BrowserContextOptions): P
   await call(...both);
   return both;
 }
+
+/** The state of every microphone that the page opened. */
+export const microphones = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as any).microphones.map(({ readyState }: MediaStreamTrack) => readyState));
 
 /** The sound energy that arrives from the other side within two seconds. */
 export async function heard(page: Page): Promise<number> {

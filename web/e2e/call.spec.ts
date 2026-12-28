@@ -1,27 +1,13 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { button, contact, couple, enter, everybodyLeaves, fresh, heard, invite, line, listed, look, messages, pair, write } from "./people";
+import { button, contact, couple, enter, everybodyLeaves, fresh, heard, invite, line, listed, look, messages, microphones, pair, write } from "./people";
 import { db } from "../playwright.config";
 
 // Nobody calls look() here: calls appear by themselves.
 test.afterEach(everybodyLeaves);
 
 const status = (page: Page, text: string) => page.getByRole("status").getByText(text, { exact: true });
-const microphone = (page: Page) => page.evaluate(() => (window as any).microphones.map((track: MediaStreamTrack) => track.readyState));
-
-/** Remembers the microphones that the page opened. */
-const watchMicrophones = (page: Page) => page.evaluate(() => {
-  const all: MediaStreamTrack[] = ((window as any).microphones = []);
-  const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-  navigator.mediaDevices.getUserMedia = async (options) => {
-    const stream = await open(options);
-    all.push(...stream.getTracks());
-    return stream;
-  };
-});
-
 test("two people call, talk, mute and hang up", async ({ browser }) => {
   const [alice, bob] = await couple(browser, "Agata", "Bogdan");
-  await watchMicrophones(alice);
   // A person has the same colour in the contacts and in a call.
   const colour = (portrait: Locator) => portrait.evaluate((x) => getComputedStyle(x).backgroundColor);
   const other = (page: Page) => page.locator("li:not(.self) > .avatar");
@@ -54,13 +40,12 @@ test("two people call, talk, mute and hang up", async ({ browser }) => {
     await expect(messages(page)).toHaveText(["Today", /^Call · \d+ s\d\d:\d\d$/]);
     await expect(contact(page, page === alice ? "Bogdan" : "Agata")).toBeVisible();
   }
-  expect(await microphone(alice)).toEqual(["ended"]);
+  expect(await microphones(alice)).toEqual(["ended"]);
   await expect(contact(bob, "Agata")).toHaveAccessibleName("Agata");
 });
 
 test("declined, cancelled and missed calls stand in the conversation", async ({ browser }) => {
   const [one, two] = await couple(browser, "Marta", "Roman");
-  await watchMicrophones(one);
   await write(one, "Are you there?");
   await button(one, "Call").click();
   await button(two, "Decline").click();
@@ -76,7 +61,7 @@ test("declined, cancelled and missed calls stand in the conversation", async ({ 
   await button(one, "Hang up").click();
   await expect(button(two, "Answer")).toHaveCount(0);
   await expect(messages(one).last()).toHaveText(/^You cancelled the call/);
-  expect(await microphone(one)).toEqual(["ended", "ended"]);
+  expect(await microphones(one)).toEqual(["ended", "ended"]);
   await expect(contact(two, "Marta")).toHaveAccessibleName("Marta Unread messages: 1");
   await expect(two).toHaveTitle("(1) neoEpyks");
   await contact(two, "Marta").click();
@@ -149,6 +134,8 @@ test("without a microphone nobody rings and nobody waits", async ({ browser }) =
   await button(one, "Call").click();
   await button(two, "Answer").click();
   await expect(two.getByRole("heading")).toHaveText("The microphone is not available");
+  await expect(one.getByRole("heading")).toHaveText("The call was interrupted");
+  await button(one, "Back to the conversation").click();
   await expect(messages(one)).toHaveText(["Today", /^Call · 0 s/]);
   await button(two, "Back to the conversation").click();
   await expect(messages(two)).toHaveText(["Today", /^Call · 0 s/]);
@@ -186,7 +173,6 @@ test("a reloaded page returns to the call or ends it", async ({ browser }) => {
 
 test("another window takes over a call that still rings", async ({ browser }) => {
   const [one, two] = await couple(browser, "Nadia", "Bronislav");
-  await watchMicrophones(one);
   await button(one, "Call").click();
   await expect(button(two, "Answer")).toBeVisible();
   const tab = await one.context().newPage();
@@ -203,7 +189,7 @@ test("another window takes over a call that still rings", async ({ browser }) =>
   await button(tab, "Return to the call").click();
   await expect(status(tab, "Calling…")).toBeVisible();
   await expect(one.getByText(/^In a call with Bronislav/)).toBeVisible();
-  expect(await microphone(one)).toEqual(["ended"]);
+  expect(await microphones(one)).toEqual(["ended"]);
   await button(two, "Answer").click();
   await expect.poll(() => heard(tab)).toBeGreaterThan(0.0001);
   await expect.poll(() => heard(two)).toBeGreaterThan(0.0001);
@@ -227,15 +213,14 @@ test("a caller who loses the connection does not ring forever", async ({ browser
   const [one, two] = await couple(browser, "Elena", "Stepan");
   await one.clock.install();
   const net = await line(one);
-  await watchMicrophones(one);
   await button(one, "Call").click();
   await expect(button(two, "Answer")).toBeVisible();
   await net.disconnect();
   await one.clock.fastForward(30_000);
   await expect(status(one, "Calling…")).toBeVisible();
   await one.clock.fastForward(6_000);
-  await expect(one.getByRole("heading")).toHaveText("The call was interrupted");
-  expect(await microphone(one)).toEqual(["ended"]);
+  await expect(one.getByRole("heading")).toHaveText("No connection to neoEpyks");
+  expect(await microphones(one)).toEqual(["ended"]);
 });
 
 /**
@@ -281,7 +266,7 @@ test("a window that lost the call is not heard and does not take it back", async
   release();
   await thrownOut.opened; // LiveKit let the first one in
   expect(await heard(two)).toBeLessThan(0.000001);
-  await expect(button(one, "Hang up")).toHaveCount(0); // it was refused
+  await expect.poll(() => microphones(one)).toEqual(["ended"]); // it was refused
   await one.unroute("**/api/home");
   await look(one);
   await expect(button(one, "Return to the call")).toBeVisible();
@@ -296,8 +281,8 @@ test("a window that cannot come back ends the call", async ({ browser }) => {
   const { two, tab, release } = await lateWindow(browser, ["Yadviga", "Savely"]);
   await tab.route("**/api/calls/*/join", (route) => route.abort());
   release();
-  await expect(tab.getByRole("heading")).toHaveText("The call was interrupted");
-  await expect(messages(two)).toHaveText(["Today", /^Call ·/]);
+  await expect(tab.getByRole("heading")).toHaveText("No connection to neoEpyks");
+  await expect(two.getByRole("heading")).toHaveText("The call was interrupted");
 });
 
 test("a decline that comes late does not hang up in another window", async ({ browser }) => {
@@ -345,7 +330,7 @@ test("a call whose beginning got lost does not ring on", async ({ browser }) => 
   await button(one, "Call").click();
   await expect(button(two, "Answer")).toBeVisible();
   lose();
-  await expect(one.getByRole("heading")).toHaveText("The call was interrupted");
+  await expect(one.getByRole("heading")).toHaveText("No connection to neoEpyks");
   await expect(button(two, "Answer")).toHaveCount(0);
   await button(one, "Back to the conversation").click();
   await expect(messages(one)).toHaveCount(3);
@@ -378,8 +363,7 @@ test("a call that cannot connect is explained and ends", async ({ browser }) => 
   await two.route("**/rtc/**", (route) => route.abort());
   await button(one, "Call").click();
   await button(two, "Answer").click();
-  await expect(two.getByRole("heading")).toHaveText("The call was interrupted");
-  await expect(messages(one)).toHaveText(["Today", /^Call ·/]);
+  for (const page of [one, two]) await expect(page.getByRole("heading")).toHaveText("The call was interrupted");
 });
 
 test("the page without a link asks for one", async ({ browser }) => {

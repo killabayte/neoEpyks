@@ -160,16 +160,29 @@ function Window({ home, refresh, missed }: {
           choose(other.person);
           void phone.answer(other);
         }} />
-        <HangUp label={t.decline} act={() => phone.end(other)} />
+        <HangUp label={t.decline} act={() => {
+          phone.read();
+          void phone.end(other);
+        }} />
       </Ringing>
     );
   }
   if (problem) {
+    const go = () => {
+      if (person?.id !== problem.person) choose(problem.person);
+    };
     return (
-      <ProblemPage problem={problem.problem} back={() => {
-        phone.read();
-        if (person?.id !== problem.person) choose(problem.person);
-      }} />
+      <ProblemPage
+        problem={problem.problem}
+        redial={() => {
+          go();
+          void phone.dial(problem.person);
+        }}
+        back={() => {
+          go();
+          phone.read();
+        }}
+      />
     );
   }
   return (

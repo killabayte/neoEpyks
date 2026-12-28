@@ -80,7 +80,8 @@ func (p people) home(w http.ResponseWriter, r *http.Request, me store.Session) {
 	if cookie, _ := r.Cookie(sessionCookie); err == nil {
 		remember(w, cookie.Value)
 	}
-	answer(w, map[string]any{"me": me.Person, "device": me.Device, "people": contacts, "call": p.calls.current(me)}, err)
+	call, last := p.calls.current(me)
+	answer(w, map[string]any{"me": me.Person, "device": me.Device, "people": contacts, "call": call, "lastCall": last}, err)
 }
 
 // remember keeps the browser signed in for as long as browsers allow, counted from the last visit.

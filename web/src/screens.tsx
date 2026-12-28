@@ -111,9 +111,10 @@ export function Screen({ call, hangUp, ...pair }: { call: Call; contact: Account
   }
 }
 
-export function ProblemPage({ problem, retry, back }: {
+export function ProblemPage({ problem, retry, redial, back }: {
   problem: keyof typeof t.problems;
   retry?: () => void;
+  redial?: () => void;
   back?: () => void;
 }) {
   const [title, advice] = t.problems[problem];
@@ -130,7 +131,12 @@ export function ProblemPage({ problem, retry, back }: {
         <p>{advice}</p>
       </div>
       {retry && <div class="entry"><button onClick={retry}><Icon name="retry" />{t.retry}</button></div>}
-      {back && <div class="entry"><button onClick={back}><Icon name="back" />{t.backToConversation}</button></div>}
+      {back && (
+        <div class="recovery">
+          {redial && <Answer label={t.redial} act={redial} />}
+          <div class="entry"><button onClick={back}><Icon name="back" /><span>{t.backToConversation}</span></button></div>
+        </div>
+      )}
     </main>
   );
 }

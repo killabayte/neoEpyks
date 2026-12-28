@@ -29,6 +29,8 @@ export interface Home {
   device: string;
   people: Contact[];
   call: Ring | null;
+  /** The last answered call of this browser that is over, and the window that held it. interrupted: nobody hung up. */
+  lastCall: { id: string; page: string; interrupted: boolean } | null;
   /** When this window asked. What happened later is not in here. */
   asked: number;
 }
