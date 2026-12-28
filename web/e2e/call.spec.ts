@@ -117,6 +117,26 @@ test("both call each other at the same moment and talk", async ({ browser }) => 
   for (const page of [one, two]) await expect(messages(page)).toHaveText(["Today", /^Call ·/]);
 });
 
+test("news that come before the server knows the call do no harm", async ({ browser }) => {
+  const [alice, bob] = await couple(browser, "Alice early", "Bob early");
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await alice.route("**/api/calls", async (route) => {
+    await released;
+    await route.continue();
+  });
+  await button(alice, "Call").click();
+  await expect(alice.getByText("Connecting")).toBeVisible();
+  for (let i = 0; i < 3; i++) {
+    const news = alice.waitForResponse("**/api/home");
+    await look(alice);
+    await news;
+  }
+  release();
+  await button(bob, "Answer").click();
+  for (const page of [alice, bob]) await expect(page.locator("main:not(.ringing) .people li")).toHaveCount(2);
+});
+
 test("without a microphone nobody rings and nobody waits", async ({ browser }) => {
   const [one, two] = await couple(browser, "Inna", "Pyotr", { permissions: [] });
   // The callee refuses the microphone: the call ends for both.

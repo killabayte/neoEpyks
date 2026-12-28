@@ -37,6 +37,7 @@ export class Phone {
   /** A call that rings here, and one that did so for longer than any call does. */
   private ringing: { id: string; timer: number } | undefined;
   private expired: string | undefined;
+  private silence: number | undefined;
 
   constructor(private device: string, private changed: () => void, private refresh: () => Promise<void>) {}
 
@@ -98,11 +99,23 @@ export class Phone {
       };
     }
     const { held } = this;
+    if (call && call.id === held?.id) {
+      const { show, presenter, person } = call;
+      held.call.follow(show, !presenter ? undefined : presenter === person ? "other" : "me");
+    }
     // The server gave this window a call, but the answer got lost, and perhaps the person hung up before.
     if (!held && call?.page === page && asked >= (this.over.get(call.id) ?? 0)) return void this.end(call);
     if (!held || asked < held.known) return;
     if (call?.id !== held.id || call!.page !== page) this.drop(); // over, or in another window
     else if (call!.answered) void this.join(held);
+  }
+
+  /** Whether the server answers. Without it a person cannot learn that somebody else shows a screen now. */
+  hears(server: boolean): void {
+    if (server) {
+      clearTimeout(this.silence);
+      this.silence = undefined;
+    } else this.silence ??= window.setTimeout(() => this.held?.call.stopScreen(), 30_000);
   }
 
   hangUp(): void {
@@ -146,6 +159,13 @@ export class Phone {
     const call = new Call(this.changed, (elsewhere) => {
       if (elsewhere) void this.displaced(held);
       else this.fail(held, "network");
+    }, {
+      take: async (to, from) => {
+        const answer = await ask(this.device, `/api/calls/${held.id}/show`, { page, from, to });
+        void this.refresh();
+        return typeof answer !== "string" ? "mine" : answer === "refused" ? "taken" : "unknown";
+      },
+      giveBack: (from) => void ask(this.device, `/api/calls/${held.id}/show`, { page, from }),
     });
     const held: Held = { person, id, from, known: Infinity, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
     this.held = held;

@@ -511,6 +511,71 @@ func TestWindows(t *testing.T) {
 	}
 }
 
+// One screen at a time. Whoever begins must know the last one, so a request that comes late changes nothing.
+func TestTurns(t *testing.T) {
+	h := newHousehold(t, "a1", "b2", "e3")
+	h.join("d5", h.who["a1"].ID)
+	view, _ := h.call("a1", "b2")
+	id := func(name string) string { return strings.Repeat(name, 16) }
+	show := func(want int, name, from, to string) {
+		t.Helper()
+		body := map[string]any{"from": from, "to": to}
+		if code := h.ask(name, "POST", "/api/calls/"+view.ID+"/show", body, nil); code != want {
+			t.Errorf("%s shows %.2s after %.2s: %d", name, to, from, code)
+		}
+	}
+	is := func(show, presenter string) {
+		t.Helper()
+		for _, name := range []string{"a1", "b2"} {
+			if seen := h.current(name); seen.Show != show || seen.Presenter != h.who[presenter].ID {
+				t.Errorf("%s sees %.2s of %s", name, seen.Show, seen.Presenter)
+			}
+		}
+	}
+	show(404, "a1", "", id("01")) // it still rings
+	h.act("b2", view.ID, "answer")
+	is("", "")
+
+	show(200, "a1", "", id("00"))
+	show(200, "a1", id("00"), id("01"))
+	show(200, "a1", id("00"), "") // stops the one before, too late
+	show(409, "b2", "", id("02")) // both began at the same time
+	is(id("01"), "a1")
+	show(200, "a1", "", id("01")) // the answer got lost
+	show(200, "b2", id("01"), id("03"))
+	is(id("03"), "b2")
+	show(200, "a1", id("01"), "") // stops too late
+	show(200, "a1", id("03"), "") // not hers
+	show(409, "a1", "", id("01")) // the first request once more
+	is(id("03"), "b2")
+
+	show(200, "a1", id("03"), id("04"))
+	show(200, "b2", id("03"), "")
+	is(id("04"), "a1")
+	show(200, "a1", id("04"), "")
+	is(id("04"), "")
+	show(409, "b2", id("03"), id("05")) // began before the last screen
+	show(409, "a1", id("04"), id("04")) // the same screen does not come back
+	show(200, "b2", id("04"), id("05")) // began while it was shown
+	is(id("05"), "b2")
+
+	for _, name := range []string{"d5", "e3"} { // another device, a stranger
+		show(404, name, id("05"), id("06"))
+	}
+	show(400, "a1", id("05"), "x")
+	other := map[string]any{"page": pageOf("ff"), "from": id("05"), "to": id("06")}
+	if code := h.ask("b2", "POST", "/api/calls/"+view.ID+"/show", other, nil); code != 404 {
+		t.Errorf("a window that does not hold the call: %d", code)
+	}
+	is(id("05"), "b2")
+	// Another window takes the call over, and nobody shows anything any more.
+	h.act("a1", view.ID, "join")
+	h.act("b2", view.ID, "join")
+	is(id("05"), "b2")
+	h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]any{"page": pageOf("ff"), "from": pageOf("b2")}, nil)
+	is(id("05"), "")
+}
+
 // A line that takes words but never answers is dead.
 func TestASilentLineIsGone(t *testing.T) {
 	hurry(t, pace{50 * time.Millisecond, 200 * time.Millisecond, time.Hour, time.Hour, time.Hour})

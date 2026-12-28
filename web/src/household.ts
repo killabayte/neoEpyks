@@ -18,6 +18,10 @@ export interface Ring {
   answered: boolean;
   /** The window of this device that holds it. */
   page?: string;
+  /** The last screen that somebody showed in it, empty at first. */
+  show: string;
+  /** The account that shows it now. */
+  presenter?: string;
 }
 
 export interface Home {

@@ -109,8 +109,12 @@ function Window({ home, refresh, missed }: {
     phone.stop();
   }, []);
   useEffect(() => listen(home.device, (word) => {
+    phone.hears(true);
     if (word === "changed" || missed.current) void refresh();
-  }, refresh), []);
+  }, () => {
+    phone.hears(false);
+    void refresh();
+  }), []);
 
   const { held, problem } = phone;
   const other = phone.other(home);
