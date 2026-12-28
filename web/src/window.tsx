@@ -160,7 +160,10 @@ function Window({ home, refresh, missed }: {
           choose(other.person);
           void phone.answer(other);
         }} />
-        <HangUp label={t.decline} act={() => phone.end(other)} />
+        <HangUp label={t.decline} act={() => {
+          phone.read();
+          void phone.end(other);
+        }} />
       </Ringing>
     );
   }

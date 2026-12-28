@@ -276,6 +276,8 @@ test("a window that was refused twice and took the call back keeps it", async ({
   await bob.clock.install();
   let joins = 0;
   const way = await hold(bob, "**/api/calls/*/join", () => ++joins > 1);
+  const answers: number[] = [];
+  bob.on("response", (response) => void (response.url().endsWith("/join") && answers.push(response.status())));
   await button(alice, "Call").click();
   await button(bob, "Answer").click();
   await way.waiting; // he is in the room and asks whether he may speak
@@ -285,7 +287,9 @@ test("a window that was refused twice and took the call back keeps it", async ({
   await button(tab, "Return to the call").click();
   await expect.poll(() => joins).toBe(3); // LiveKit threw him out, and he asks again
   way.open();
-  await expect.poll(() => microphones(bob)).toEqual(["ended"]);
+  await expect.poll(() => answers).toEqual([200, 404, 404]);
+  await bob.waitForTimeout(200); // the page has read both before it hears where the call is
+  expect(await microphones(bob)).toEqual(["ended"]);
   news.open();
   await button(bob, "Return to the call").click();
   await talk(alice, bob);
@@ -306,12 +310,53 @@ test("a call that comes in meanwhile leaves nothing to explain", async ({ browse
   const home = alice.waitForResponse("**/api/home");
   await look(alice);
   await home;
+  const news = await hold(alice, "**/api/home");
   const refused = alice.waitForResponse("**/api/calls");
   late.open();
   expect((await refused).status()).toBe(409);
   await button(alice, "Decline").click();
   await expect(messages(veronika)).toHaveText(["Today", /^Declined/]);
   await expect(contact(alice, "Tikhon")).toBeVisible();
+  news.open();
+  await expect(contact(alice, "Tikhon")).toBeVisible();
+});
+
+// Bob's page can hear of her call while his own is on its way, or only after his attempt has failed.
+for (const news of ["first", "last"]) test(`both call again, one does not come in, and the news of the other call comes ${news}`, async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  await contact(bob, (await alice.locator(".profile bdi").textContent())!).click();
+  await bob.route("**/api/calls/*/join", (route) => route.abort());
+  let failed = () => {};
+  const over = new Promise<void>((resolve) => (failed = resolve));
+  let told = () => {};
+  const rings = new Promise<void>((resolve) => (told = resolve));
+  await bob.route("**/api/home", async (route) => {
+    const response = await route.fetch();
+    const { call } = await response.json();
+    if (call && !call.answered) {
+      told();
+      if (news === "last") await over;
+    }
+    await route.fulfill({ response });
+  });
+  const dial = await hold(bob, "**/api/calls");
+  await button(bob, "Call").click();
+  await dial.waiting;
+  await button(alice, "Call").click();
+  await rings;
+  await bob.waitForTimeout(200);
+  dial.open();
+  await explained(bob, "No connection to neoEpyks");
+  const later = bob.waitForResponse("**/api/home");
+  failed();
+  await later;
+  await interrupted(alice);
+  await bob.waitForTimeout(500);
+  await bob.unroute("**/api/calls/*/join");
+  await expect(bob.getByRole("heading")).toHaveText("No connection to neoEpyks");
+  await button(bob, "Call again").click();
+  await button(alice, "Answer").click();
+  await talk(alice, bob);
 });
 
 test("a call in another window comes before the explanation of an old one", async ({ browser }) => {

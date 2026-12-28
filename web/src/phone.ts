@@ -14,7 +14,7 @@ interface Held {
   /** Counts what this window tries. The server ignores what an earlier attempt still says after a later one began. */
   attempt: number;
   /** The call that this window did not hold when the person pressed the button. */
-  beside?: string;
+  beside: string | undefined;
   /** Unknown until the server answered. */
   id?: string;
   /** The window that held the call when this one was asked to take it over. */
@@ -39,8 +39,8 @@ interface Held {
  */
 export class Phone {
   held: Held | undefined;
-  /** Why the last call ended, until the person has read it. */
-  problem: { person: string; problem: Problem } | undefined;
+  /** Why the last attempt failed and when, until the person has read it or there is another call. */
+  problem: { person: string; problem: Problem; beside: string | undefined; since: number } | undefined;
   /** Calls that ended here, and when the server knew it. What it said before still shows them. */
   private over = new Map<string, number>();
   /** The last call of this window did not work. Otherwise its person hung up. */
@@ -118,10 +118,10 @@ export class Phone {
         }, longestRing),
       };
     }
-    const beside = call && call.page !== page ? call.id : undefined;
-    // A new call matters more than the reason why the last one ended.
-    if (this.problem && beside && beside !== this.beside) this.read();
-    this.beside = beside;
+    this.beside = call && call.page !== page ? call.id : undefined;
+    // A new call matters more than the reason why the last one ended. An older home can still show that last one as new.
+    const { problem, beside } = this;
+    if (problem && beside && beside !== problem.beside && asked >= problem.since) this.read();
     const { held } = this;
     if (asked >= (held?.turn ?? 0)) {
       this.asked = asked;
@@ -141,7 +141,7 @@ export class Phone {
     }
     // Without a call the server either knows how this one ended, or it was started anew and forgot it.
     const broke = !call && (lastCall?.id === held.id ? lastCall!.interrupted && lastCall!.page === page : held.answered);
-    if (broke) this.explain(held, "network");
+    if (broke) this.explain(held, "network", asked);
     else this.drop(); // somebody hung up, another window took it, or there is a new call
   }
 
@@ -304,11 +304,9 @@ export class Phone {
     void (held.id ? this.end({ id: held.id }, true, held.attempt) : this.refresh());
   }
 
-  /** Unless another call appeared meanwhile: that one matters more. */
-  private explain(held: Held, problem: Problem): void {
+  private explain({ person, beside }: Held, problem: Problem, since = performance.now()): void {
     this.drop();
-    if (this.beside && this.beside !== held.beside) return;
-    this.problem = { person: held.person, problem };
+    this.problem = { person, problem, beside, since };
     this.changed();
   }
 
