@@ -147,7 +147,6 @@ test("a window chosen after the call is released at once", async ({ browser }) =
 test("a browser that cannot capture explains it", async ({ browser }) => {
   const [alice, bob] = await pair(browser);
   await button(bob, "Hang up").click();
-  await expect(button(alice, "Call")).toBeVisible(); // a reload would stop the request on its way
   await bob.addInitScript(() => Reflect.deleteProperty(MediaDevices.prototype, "getDisplayMedia"));
   await bob.reload();
   await call(alice, bob);

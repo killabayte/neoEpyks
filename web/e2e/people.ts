@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type WebSocketRoute } from "@playwright/test";
@@ -19,6 +20,26 @@ async function run(port: number, program: string, args: string[], env: object): 
     running.kill("SIGKILL");
     await gone;
   };
+}
+
+/**
+ * A slow way to the server: what a page sends needs 300 ms, and it is lost if the page takes it back meanwhile. Returns
+ * the address for the browser and a function that ends it.
+ */
+export async function slowNetwork(): Promise<{ address: string; stop: () => void }> {
+  const { hostname, port } = new URL(site);
+  const network = createServer((browser) => {
+    const server = connect(Number(port), "127.0.0.1");
+    const over = () => {
+      server.destroy();
+      browser.destroy();
+    };
+    browser.on("data", (data) => setTimeout(() => server.writable && server.write(data), 300)).on("error", over).on("close", over);
+    server.on("data", (data) => browser.write(data)).on("error", over).on("close", over);
+  });
+  await new Promise<void>((resolve) => network.listen(0, "127.0.0.1", resolve));
+  const { port: own } = network.address() as { port: number };
+  return { address: `http://${hostname}:${own}`, stop: () => void network.close() };
 }
 
 /** A household of its own, whose servers a test can start and stop. */

@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { button, contact, couple, enter, everybodyLeaves, fresh, heard, invite, line, listed, look, messages, microphones, pair, write } from "./people";
+import { aliceAndBob, button, call, contact, couple, enter, everybodyLeaves, fresh, heard, invite, line, listed, look, messages, microphones, pair, slowNetwork, write } from "./people";
 import { db, stun } from "../playwright.config";
 
 // Nobody calls look() here: calls appear by themselves.
@@ -150,6 +150,28 @@ test("without a microphone nobody rings and nobody waits", async ({ browser }) =
   // Somebody who calls now is heard all the same.
   await button(one, "Call").click();
   await expect(button(two, "Answer")).toBeVisible();
+});
+
+for (const next of ["leaves", "reloads"]) test(`a call ends at once for both when somebody hangs up and ${next}`, async ({ browser }) => {
+  const network = await slowNetwork();
+  const [alice, bob] = await aliceAndBob(browser);
+  await bob.goto(network.address);
+  await call(alice, bob);
+  // In one step: the request is still on its way.
+  await Promise.all([bob.waitForEvent("load"), bob.evaluate((leave) => {
+    document.querySelector<HTMLElement>("[aria-label='Hang up']")!.click();
+    if (leave) location.href = "about:blank";
+    else location.reload();
+  }, next === "leaves")]);
+  // To somebody who disappears the server gives 30 seconds.
+  await expect(messages(alice).last()).toHaveText(/^Call ·/, { timeout: 5_000 });
+  if (next === "reloads") {
+    await expect(bob.locator(".profile")).toBeVisible();
+    await bob.waitForTimeout(1000);
+    await expect(button(bob, "Hang up")).toHaveCount(0);
+    await expect(bob.getByText(/^In a call with/)).toHaveCount(0);
+  }
+  network.stop();
 });
 
 test("a reloaded page returns to the call or ends it", async ({ browser }) => {
