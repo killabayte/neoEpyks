@@ -194,7 +194,8 @@ export class Phone {
   /** Asks again and again until there is an answer, or nobody needs it any more. */
   private async insist(path: string, body: unknown, needed = () => true): Promise<void> {
     let pause = 1000;
-    while (needed() && await ask(this.device, path, body) === "unreachable") {
+    // People hang up and close the page at once.
+    while (needed() && await ask(this.device, path, body, true) === "unreachable") {
       await new Promise((resolve) => setTimeout(resolve, pause));
       pause = Math.min(2 * pause, 8000);
     }

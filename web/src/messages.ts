@@ -18,10 +18,13 @@ export interface Event {
 /** "refused": the same request will never succeed. "unreachable": it may, later. */
 export type Failure = "refused" | "unreachable" | "signed-out";
 
-/** The device says for whom this page was opened. The server answers only as long as that is who is signed in. */
-export async function ask<T>(device: string, path: string, body?: unknown): Promise<T | Failure> {
+/**
+ * The device says for whom this page was opened. The server answers only as long as that is who is signed in.
+ * keepalive: the browser sends it even if the page is closed at this moment. Only for small bodies.
+ */
+export async function ask<T>(device: string, path: string, body?: unknown, keepalive = false): Promise<T | Failure> {
   try {
-    const post = body === undefined ? {} : { method: "POST", body: JSON.stringify(body) };
+    const post = body === undefined ? {} : { method: "POST", body: JSON.stringify(body), keepalive };
     // Everything can be repeated, so a request that hangs must not hold up the next one.
     const response = await fetch(path, { headers: { device }, signal: AbortSignal.timeout(patience), ...post });
     if (response.ok) return await response.json();
