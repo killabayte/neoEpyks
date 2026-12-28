@@ -149,6 +149,8 @@ test("without a microphone nobody rings and nobody waits", async ({ browser }) =
   await button(one, "Call").click();
   await button(two, "Answer").click();
   await expect(two.getByRole("heading")).toHaveText("The microphone is not available");
+  await expect(one.getByRole("heading")).toHaveText("The call was interrupted");
+  await button(one, "Back to the conversation").click();
   await expect(messages(one)).toHaveText(["Today", /^Call · 0 s/]);
   await button(two, "Back to the conversation").click();
   await expect(messages(two)).toHaveText(["Today", /^Call · 0 s/]);
@@ -234,7 +236,7 @@ test("a caller who loses the connection does not ring forever", async ({ browser
   await one.clock.fastForward(30_000);
   await expect(status(one, "Calling…")).toBeVisible();
   await one.clock.fastForward(6_000);
-  await expect(one.getByRole("heading")).toHaveText("The call was interrupted");
+  await expect(one.getByRole("heading")).toHaveText("No connection to neoEpyks");
   expect(await microphone(one)).toEqual(["ended"]);
 });
 
@@ -244,6 +246,7 @@ test("a caller who loses the connection does not ring forever", async ({ browser
  */
 async function lateWindow(browser: Browser, names: [string, string]) {
   const [one, two] = await couple(browser, ...names);
+  await watchMicrophones(one);
   const gate = () => {
     let open = () => {};
     return { opened: new Promise<void>((resolve) => (open = resolve)), open: () => open() };
@@ -281,7 +284,7 @@ test("a window that lost the call is not heard and does not take it back", async
   release();
   await thrownOut.opened; // LiveKit let the first one in
   expect(await heard(two)).toBeLessThan(0.000001);
-  await expect(button(one, "Hang up")).toHaveCount(0); // it was refused
+  await expect.poll(() => microphone(one)).toEqual(["ended"]); // it was refused
   await one.unroute("**/api/home");
   await look(one);
   await expect(button(one, "Return to the call")).toBeVisible();
@@ -296,8 +299,8 @@ test("a window that cannot come back ends the call", async ({ browser }) => {
   const { two, tab, release } = await lateWindow(browser, ["Yadviga", "Savely"]);
   await tab.route("**/api/calls/*/join", (route) => route.abort());
   release();
-  await expect(tab.getByRole("heading")).toHaveText("The call was interrupted");
-  await expect(messages(two)).toHaveText(["Today", /^Call ·/]);
+  await expect(tab.getByRole("heading")).toHaveText("No connection to neoEpyks");
+  await expect(two.getByRole("heading")).toHaveText("The call was interrupted");
 });
 
 test("a decline that comes late does not hang up in another window", async ({ browser }) => {
@@ -345,7 +348,7 @@ test("a call whose beginning got lost does not ring on", async ({ browser }) => 
   await button(one, "Call").click();
   await expect(button(two, "Answer")).toBeVisible();
   lose();
-  await expect(one.getByRole("heading")).toHaveText("The call was interrupted");
+  await expect(one.getByRole("heading")).toHaveText("No connection to neoEpyks");
   await expect(button(two, "Answer")).toHaveCount(0);
   await button(one, "Back to the conversation").click();
   await expect(messages(one)).toHaveCount(3);
@@ -378,8 +381,7 @@ test("a call that cannot connect is explained and ends", async ({ browser }) => 
   await two.route("**/rtc/**", (route) => route.abort());
   await button(one, "Call").click();
   await button(two, "Answer").click();
-  await expect(two.getByRole("heading")).toHaveText("The call was interrupted");
-  await expect(messages(one)).toHaveText(["Today", /^Call ·/]);
+  for (const page of [one, two]) await expect(page.getByRole("heading")).toHaveText("The call was interrupted");
 });
 
 test("the page without a link asks for one", async ({ browser }) => {

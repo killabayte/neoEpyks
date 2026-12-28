@@ -1,10 +1,39 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type WebSocketRoute } from "@playwright/test";
-import { db, site } from "../playwright.config";
+import { db, keys, livekit, site } from "../playwright.config";
 
 /** Runs a command of the operator. */
 export const neod = (...args: string[]) => execFileSync("../.bin/neod", args, { encoding: "utf8" }).trim();
 export const invite = (...options: string[]) => neod("invite", "-db", db, "-url", site, ...options);
+
+/** Starts a program that answers at this port. The returned function kills it. */
+async function run(port: number, program: string, args: string[], env: object): Promise<() => Promise<void>> {
+  const running = spawn(program, args, { stdio: "ignore", env: { ...process.env, ...env } });
+  await expect.poll(() => fetch(`http://127.0.0.1:${port}`).then((r) => r.ok, () => false)).toBe(true);
+  return async () => {
+    if (running.exitCode !== null || running.signalCode !== null) return;
+    const gone = new Promise((resolve) => running.once("exit", resolve));
+    running.kill("SIGKILL");
+    await gone;
+  };
+}
+
+/** A household of its own, whose servers a test can start and stop. */
+export function household(port: number, media = 17880) {
+  const file = join(mkdtempSync(join(tmpdir(), "neoepyks-")), "neoepyks.db");
+  const address = `http://localhost:${port}`;
+  return {
+    file,
+    address,
+    start: () => run(port, "../.bin/neod",
+      ["serve", "-db", file, "-listen", `127.0.0.1:${port}`, "-livekit", `http://127.0.0.1:${media}`], keys),
+    startMedia: () => run(media, "../.bin/livekit-server", [], livekit(media)),
+    invite: () => neod("invite", "-db", file, "-url", address),
+  };
+}
 
 /** The line of `neod revoke` about a person with one device: name, account, device. */
 export const listed = (file: string, name: string) =>

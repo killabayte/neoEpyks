@@ -2,7 +2,7 @@
 
 An open-source family messenger in the spirit of the old Skype, on your own server: messages, calls and screen sharing for a small circle of people, with no phone number and no vendor account.
 
-**Status: the first steps of the [MVP](docs/MVP.md).** On one computer everything works together: people join through an invitation link, write to each other, call each other and read a document that one of them shows. It is not ready for family use: the next [issues](https://github.com/killabayte/neoEpyks/milestone/1) bring it to a server on the internet and through broken connections.
+**Status: the first steps of the [MVP](docs/MVP.md).** On one computer everything works together: people join through an invitation link, write to each other, call each other and read a document that one of them shows. It is not ready for family use: the next [issues](https://github.com/killabayte/neoEpyks/milestone/1) bring it to a server on the internet and add backups.
 
 > This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.
 
@@ -42,6 +42,8 @@ New messages appear by themselves, and the title of the tab counts them. They ma
 ## Call somebody
 
 The green button in a conversation calls. It rings for 30 seconds on every page that the other person has open, and the first one that answers has the call. A call ends for both when one hangs up, and what became of it stands in the conversation: how long it was, declined, busy or missed.
+
+A short loss of the connection heals by itself, and the page says that it reconnects. If a call breaks for good, the page says so and offers to call again with one press.
 
 Calls ring only while the page is open, and a browser may keep a page silent until somebody has clicked in it once. A restart of the server ends all calls, without a line about them.
 

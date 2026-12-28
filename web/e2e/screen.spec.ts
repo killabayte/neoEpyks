@@ -509,9 +509,11 @@ test("a presenter whom LiveKit lost leaves no still picture", async ({ browser }
     livekit!.send(Buffer.concat([Buffer.from("62150a130a0f", "hex"), Buffer.from(sid), Buffer.from(value, "hex")]));
   quality("1003"); // lost
   await expect(screen(bob)).toHaveCount(0);
+  await expect(bob.getByText("Reconnecting…")).toBeVisible();
   await expect(button(bob, "Show my screen")).toBeVisible();
   quality("1002"); // excellent
   await expect(screen(bob)).toBeVisible();
+  await expect(bob.getByText("Reconnecting…")).toHaveCount(0);
 });
 
 for (const how of ["a broken line", "a silent line", "no answers"]) test(`with ${how} a screen is not shown for long`, async ({ browser }) => {

@@ -91,6 +91,14 @@ func (h *household) act(name, id, what string) int {
 	return h.ask(name, "POST", "/api/calls/"+id+"/"+what, map[string]any{}, nil)
 }
 
+// last is what the page of a person learns about its last answered call.
+func (h *household) last(name string) *lastCall {
+	h.t.Helper()
+	var home struct{ LastCall *lastCall }
+	h.ask(name, "GET", "/api/home", nil, &home)
+	return home.LastCall
+}
+
 func (h *household) current(name string) *callView {
 	h.t.Helper()
 	var home struct{ Call *callView }
@@ -225,6 +233,41 @@ func TestOutcomes(t *testing.T) {
 	h.act("b2", view.ID, "end")
 	if got := h.unread("b2", "a1"); got != 1 {
 		t.Errorf("%d unread after one message and a declined call", got)
+	}
+}
+
+func TestHowTheLastCallEnded(t *testing.T) {
+	h := newHousehold(t, "a1", "b2", "e3")
+	h.join("c4", h.who["b2"].ID) // a second device of b2, which only rings
+	agree := func(id string, interrupted bool) {
+		t.Helper()
+		for _, name := range []string{"a1", "b2"} {
+			if last := h.last(name); last == nil || *last != (lastCall{id, pageOf(name), interrupted}) {
+				t.Errorf("%s: %+v", name, last)
+			}
+		}
+		for _, name := range []string{"c4", "e3"} {
+			if last := h.last(name); last != nil {
+				t.Errorf("%s was not in the call: %+v", name, last)
+			}
+		}
+	}
+	view, _ := h.call("a1", "b2")
+	h.act("b2", view.ID, "end")
+	if last := h.last("a1"); last != nil {
+		t.Errorf("nobody answered: %+v", last)
+	}
+	for _, failed := range []bool{true, false} {
+		view, _ = h.call("a1", "b2")
+		h.act("b2", view.ID, "answer")
+		h.ask("b2", "POST", "/api/calls/"+view.ID+"/end", map[string]any{"failed": failed}, nil)
+		agree(view.ID, failed)
+		// The word of the other side comes later and changes nothing, and neither does a call that nobody answers.
+		h.ask("a1", "POST", "/api/calls/"+view.ID+"/end", map[string]any{"failed": !failed}, nil)
+		next, _ := h.call("a1", "b2")
+		agree(view.ID, failed)
+		h.act("a1", next.ID, "end")
+		agree(view.ID, failed)
 	}
 }
 
@@ -411,6 +454,9 @@ func TestASideThatIsGoneEndsTheCall(t *testing.T) {
 	peter.CloseNow()
 	eventually(t, "the call ends", func() bool { return h.current("a1") == nil })
 	eventually(t, "the line", func() bool { return strings.HasPrefix(h.lines("a1", "b2"), "a1 ended") })
+	if last := h.last("a1"); last == nil || !last.Interrupted {
+		t.Errorf("nobody hung up: %+v", last)
+	}
 
 	// It takes over when it joins.
 	view, _ = h.call("a1", "b2")

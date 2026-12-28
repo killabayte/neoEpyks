@@ -24,6 +24,15 @@ type calls struct {
 	media  media.Keys
 	mu     sync.Mutex
 	active map[string]*call
+	last   map[string]*lastCall // by device
+}
+
+// lastCall is how the last answered call of a device ended, so a window that misses its call can tell a hang-up from a
+// call that broke. A restart forgets it, and a window that finds neither knows enough as well.
+type lastCall struct {
+	ID          string `json:"id"`
+	Page        string `json:"page"` // the window that held it
+	Interrupted bool   `json:"interrupted"`
 }
 
 type call struct {
@@ -83,14 +92,14 @@ func (c *call) view(me store.Session) *callView {
 	return &view
 }
 
-// current returns the call of a device, nil if it has none.
-func (cs *calls) current(me store.Session) *callView {
+// current returns the call of a device and the one before it, nil if there is none.
+func (cs *calls) current(me store.Session) (*callView, *lastCall) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	if c := cs.active[me.ID]; c != nil && c.of(me) != nil {
-		return c.view(me)
+		return c.view(me), cs.last[me.Device]
 	}
-	return nil
+	return nil, cs.last[me.Device]
 }
 
 // windows are the one that asks and the one that held the call as its person saw it. That is none while it rings for
@@ -109,10 +118,14 @@ func (cs *calls) find(id string, me store.Session) (*call, *side, error) {
 	return nil, nil, errNoCall
 }
 
-// remove ends a call. Whoever removes it also writes its line, so there is exactly one.
-func (cs *calls) remove(c *call) {
-	delete(cs.active, c.caller.account)
-	delete(cs.active, c.callee.account)
+// remove ends a call. Whoever removes it also writes its line, so there is exactly one. interrupted: nobody hung up.
+func (cs *calls) remove(c *call, interrupted bool) {
+	for _, side := range []side{c.caller, c.callee} {
+		delete(cs.active, side.account)
+		if !c.answered.IsZero() {
+			cs.last[side.device.Device] = &lastCall{c.id, side.page, interrupted}
+		}
+	}
 }
 
 // startCall rings at all devices of a person. No call in the answer means that they are busy.
@@ -279,7 +292,7 @@ func (p people) endCall(w http.ResponseWriter, r *http.Request, me store.Session
 	}
 	outcome := "ended"
 	if err == nil {
-		p.calls.remove(c)
+		p.calls.remove(c, body.Failed)
 		if c.answered.IsZero() {
 			outcome = "declined"
 			if my == &c.caller {
@@ -318,7 +331,7 @@ func (p people) watch(c *call) {
 			}
 		}
 		if outcome != "" {
-			p.calls.remove(c)
+			p.calls.remove(c, true)
 		}
 		p.calls.mu.Unlock()
 		if outcome != "" {

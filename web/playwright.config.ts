@@ -9,11 +9,15 @@ export const db = "../.bin/e2e/neoepyks.db";
 
 export const documentTitle = "Letter to the building association";
 
-const livekit = `port: 17880
+/** The environment of a LiveKit server on this port. Its media go through the second port after it. */
+export const livekit = (port: number) => ({
+  LIVEKIT_CONFIG: `port: ${port}
 bind_addresses: [127.0.0.1]
-rtc: { udp_port: 17882, tcp_port: 0, ips: { includes: [127.0.0.0/8] }, node_ip: 127.0.0.1, enable_loopback_candidate: true }
+rtc: { udp_port: ${port + 2}, tcp_port: 0, ips: { includes: [127.0.0.0/8] }, node_ip: 127.0.0.1, enable_loopback_candidate: true }
 logging: { level: warn }
-`;
+`,
+  LIVEKIT_KEYS: `${keys.LIVEKIT_API_KEY}: ${keys.LIVEKIT_API_SECRET}`,
+});
 
 export default defineConfig({
   testDir: "e2e",
@@ -38,7 +42,7 @@ export default defineConfig({
   webServer: [
     {
       command: "../.bin/livekit-server",
-      env: { LIVEKIT_CONFIG: livekit, LIVEKIT_KEYS: `${keys.LIVEKIT_API_KEY}: ${keys.LIVEKIT_API_SECRET}` },
+      env: livekit(17880),
       url: "http://127.0.0.1:17880",
     },
     {

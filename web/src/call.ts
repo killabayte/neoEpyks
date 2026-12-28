@@ -1,5 +1,6 @@
 import {
   ConnectionQuality,
+  ConnectionState,
   DisconnectReason,
   Room,
   RoomEvent,
@@ -71,7 +72,6 @@ export class Call {
   #room: Room | undefined;
   #joined = false;
   #since = 0;
-  #reconnecting = false;
   /** Screens of the others by the ID of their showing. LiveKit still lists a track while it announces that it is gone. */
   #screens = new Map<string, SharedScreen & { track: RemoteTrack; person: Participant }>();
   /** What the server said last: the last screen that was shown, and whether the other person shows it now. */
@@ -241,6 +241,8 @@ export class Call {
       RoomEvent.TrackMuted,
       RoomEvent.TrackUnmuted,
       RoomEvent.ConnectionQualityChanged,
+      RoomEvent.SignalReconnecting,
+      RoomEvent.Reconnected,
     ] as const) {
       room.on(event, update);
     }
@@ -257,13 +259,8 @@ export class Call {
       update();
     });
     room.on(RoomEvent.Reconnecting, () => {
-      this.#reconnecting = true;
       // LiveKit would show the screen again by itself later. That needs a new action of the person.
       this.stopScreen();
-      update();
-    });
-    room.on(RoomEvent.Reconnected, () => {
-      this.#reconnecting = false;
       update();
     });
     room.on(RoomEvent.Disconnected, (reason) => {
@@ -285,15 +282,18 @@ export class Call {
       speaking: p.isSpeaking && p.isMicrophoneEnabled,
       muted: !p.isMicrophoneEnabled,
     });
+    const lost = (p: Participant) => p.connectionQuality === ConnectionQuality.Lost;
+    const others = [...room.remoteParticipants.values()];
     const screen = this.#watching && !this.#showing?.mine ? this.#screens.get(this.latest) : undefined;
     this.#show({
       phase: "live",
-      people: [room.localParticipant, ...room.remoteParticipants.values()].map(person),
+      people: [room.localParticipant, ...others].map(person),
       muted: !room.localParticipant.isMicrophoneEnabled,
-      reconnecting: this.#reconnecting,
+      // LiveKit says it of the other person long before it gives them up.
+      reconnecting: room.state !== ConnectionState.Connected || others.some(lost),
       since: this.#since,
       // When LiveKit loses somebody, the picture stands still for a while before the track is gone.
-      screen: screen?.person.connectionQuality === ConnectionQuality.Lost ? undefined : screen,
+      screen: screen && lost(screen.person) ? undefined : screen,
       myScreen: this.#showing?.mine ? "on" : this.#showing?.capture ? "asking"
         : !canCapture ? "unsupported" : this.#captureFailed ? "failed" : "off",
     });

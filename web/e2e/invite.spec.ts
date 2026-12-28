@@ -1,10 +1,6 @@
-import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { db, keys } from "../playwright.config";
-import { button, enter, everybodyLeaves, fresh, invite, listed, look, neod } from "./people";
+import { db } from "../playwright.config";
+import { button, enter, everybodyLeaves, fresh, household, invite, listed, look, neod } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -18,21 +14,10 @@ async function open(browser: Browser, link: string): Promise<Page> {
 const contact = (page: Page, name: string) => page.getByRole("listitem").filter({ hasText: name });
 
 test("an invitation lets one browser in and keeps it", async ({ browser }) => {
-  const file = join(mkdtempSync(join(tmpdir(), "neoepyks-")), "neoepyks.db");
-  const address = "http://localhost:18081";
-  const start = async () => {
-    const server = spawn("../.bin/neod", ["serve", "-db", file, "-listen", "127.0.0.1:18081"],
-      { stdio: "ignore", env: { ...process.env, ...keys } });
-    await expect.poll(() => fetch(address).then((r) => r.ok, () => false)).toBe(true);
-    return async () => {
-      const gone = new Promise((resolve) => server.once("exit", resolve));
-      server.kill();
-      await gone;
-    };
-  };
+  const { file, address, start, invite } = household(18081);
   let stop = await start();
   try {
-    const link = neod("invite", "-db", file, "-url", address);
+    const link = invite();
     const anna = await open(browser, link);
     await expect(anna.getByText("does not use end-to-end encryption")).toBeVisible();
     await anna.getByLabel("Your name").fill("Anna");
