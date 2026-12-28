@@ -101,6 +101,7 @@ function Window({ home, refresh, missed }: {
   const { me, people } = home;
   const [, redraw] = useState(0);
   const [outbox] = useState(() => new Outbox(me.id, home.device, () => redraw((n) => n + 1), refresh));
+  outbox.follow(home.run);
   useEffect(() => void outbox.flush(), [home]);
   const [phone] = useState(() => new Phone(home.device, () => redraw((n) => n + 1), refresh));
   useEffect(() => phone.follow(home), [home]);
@@ -221,7 +222,7 @@ function Window({ home, refresh, missed }: {
         </ul>
       </aside>
       {person ? (
-        <Thread key={person.id} home={home} person={person} outbox={outbox} refresh={refresh} missed={missed}
+        <Thread key={`${person.id} ${home.run}`} home={home} person={person} outbox={outbox} refresh={refresh} missed={missed}
           call={() => phone.dial(person.id)} />
       ) : (
         <section class="empty">

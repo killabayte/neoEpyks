@@ -2,6 +2,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"io/fs"
 	"log"
 	"net/http"
@@ -21,7 +22,8 @@ const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; 
 func New(client fs.FS, household *store.Store, livekit *url.URL, keys media.Keys) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(client))
-	people := people{household, &hub{pages: map[chan struct{}]page{}}, &calls{media: keys, active: map[string]*call{}, last: map[string]*lastCall{}}, usual}
+	people := people{household, rand.Text(), &hub{pages: map[chan struct{}]page{}},
+		&calls{media: keys, active: map[string]*call{}, last: map[string]*lastCall{}}, usual}
 	mux.HandleFunc("POST /api/join", people.join)
 	mux.HandleFunc("GET /api/home", people.signedIn(people.home))
 	mux.HandleFunc("GET /api/ws", people.asDevice(people.live))

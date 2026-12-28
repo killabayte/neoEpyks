@@ -25,6 +25,8 @@ export interface Ring {
 }
 
 export interface Home {
+  /** Another one after every start of the server. Then it can lack messages that this page has seen. */
+  run: string;
   me: Person;
   device: string;
   people: Contact[];

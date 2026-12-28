@@ -48,8 +48,6 @@ export interface Pending {
   id: string;
   /** Account of the other person. */
   to: string;
-  /** The first message of a conversation starts it. */
-  room?: string;
   version: number;
   payload: string;
   at: number;
@@ -76,6 +74,7 @@ export class Outbox {
   /** Half-written messages by person, gone with the page. */
   readonly drafts = new Map<string, string>();
   private sent: Pending[] = [];
+  private run = "";
   private busy = false;
   private timer = 0;
 
@@ -85,6 +84,12 @@ export class Outbox {
       // The server would not recognise a repetition from another device. The person decides.
       else if (message.device !== device) this.store({ ...message, state: "refused" });
     }
+  }
+
+  /** After a start of the server only its history says what has arrived. */
+  follow(run: string): void {
+    if (run !== this.run) this.sent = [];
+    this.run = run;
   }
 
   /** The messages to a person that the history may not contain yet, the oldest first. */
@@ -103,7 +108,7 @@ export class Outbox {
 
   write(person: Contact, text: string): void {
     this.store({
-      id: random(16), to: person.id, room: person.room, version: 1, payload: JSON.stringify({ text }), at: Date.now(),
+      id: random(16), to: person.id, version: 1, payload: JSON.stringify({ text }), at: Date.now(),
       account: this.account, device: this.device, state: "pending",
     });
     this.changed();
@@ -127,7 +132,9 @@ export class Outbox {
         this.stuck = false;
         break;
       }
+      const { run } = this;
       const answer = await this.send(message);
+      if (run !== this.run) continue; // this one may not know the message
       if (answer === "unreachable" && !localStorage.getItem(prefix + message.id)) continue; // the history had it already
       this.stuck = answer === "unreachable";
       if (answer === "unreachable") {
@@ -157,13 +164,11 @@ export class Outbox {
     clearTimeout(this.timer);
   }
 
-  private async send({ id, to, room, version, payload }: Pending): Promise<Event | Failure> {
-    if (!room) {
-      const direct = await ask<{ room: string }>(this.device, "/api/direct", { account: to });
-      if (typeof direct === "string") return direct;
-      room = direct.room;
-    }
-    return ask<Event>(this.device, `/api/rooms/${room}/events`, { id, version, payload });
+  private async send({ id, to, version, payload }: Pending): Promise<Event | Failure> {
+    // The first message of a conversation starts it.
+    const direct = await ask<{ room: string }>(this.device, "/api/direct", { account: to });
+    if (typeof direct === "string") return direct;
+    return ask<Event>(this.device, `/api/rooms/${direct.room}/events`, { id, version, payload });
   }
 
   private store(message: Pending): void {

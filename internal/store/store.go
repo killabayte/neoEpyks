@@ -82,16 +82,7 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	options := url.Values{
-		"mode":          {"rw"},
-		"_busy_timeout": {"5000"},
-		"_foreign_keys": {"on"},
-		"_journal_mode": {"WAL"},
-		// What was acknowledged survives a power cut.
-		"_synchronous": {"FULL"},
-		"_txlock":      {"immediate"},
-	}
-	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?"+options.Encode())
+	db, err := connect(path, "rw", "WAL")
 	if err != nil {
 		return nil, err
 	}
@@ -103,37 +94,61 @@ func Open(path string) (*Store, error) {
 	return s, nil
 }
 
+func connect(path, mode, journal string) (*sql.DB, error) {
+	options := url.Values{
+		"mode":          {mode},
+		"_busy_timeout": {"5000"},
+		"_foreign_keys": {"on"},
+		// What was acknowledged survives a power cut.
+		"_synchronous": {"FULL"},
+		"_txlock":      {"immediate"},
+	}
+	if journal != "" {
+		options.Set("_journal_mode", journal)
+	}
+	return sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?"+options.Encode())
+}
+
 func protect(path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
+	// A directory given by mistake would become unusable.
+	if err := regular(path); err != nil {
 		return err
 	}
-	// A directory given by mistake would become unusable.
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a file", path)
-	}
 	return os.Chmod(path, 0o600)
+}
+
+func regular(path string) error {
+	info, err := os.Stat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a file", path)
+	}
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) migrate() error {
 	return s.write(func(tx *sql.Tx) error {
-		var version int
-		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		version, err := schema(tx)
+		if err != nil {
 			return err
-		}
-		if version > len(migrations) {
-			return fmt.Errorf("written by a newer neod (schema %d, this one knows %d)", version, len(migrations))
 		}
 		for _, migration := range migrations[version:] {
 			if _, err := tx.Exec(migration); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations)))
+		_, err = tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations)))
 		return err
 	})
+}
+
+func schema(db interface{ QueryRow(string, ...any) *sql.Row }) (version int, err error) {
+	err = db.QueryRow("PRAGMA user_version").Scan(&version)
+	if err == nil && version > len(migrations) {
+		err = fmt.Errorf("written by a newer neod (schema %d, this one knows %d)", version, len(migrations))
+	}
+	return version, err
 }
 
 // write runs do in one transaction. Only one runs at a time, across all processes.

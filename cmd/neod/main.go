@@ -26,7 +26,11 @@ const usage = `usage:
   neod invite [-db FILE] [-url URL] [-language en|ru] [-account ID]
         print a link that lets one browser in, once, within seven days
   neod revoke [-db FILE] [DEVICE...]
-        sign a browser out for good, or list everybody with their browsers
+        sign a browser out, or list everybody with their browsers
+  neod backup [-db FILE] COPY
+        save the household in a new file, even while the server is running
+  neod restore [-db FILE] COPY
+        restore the household from COPY into a new database and cancel unused invitations
 `
 
 func main() {
@@ -44,6 +48,10 @@ func main() {
 		err = invite(os.Args[2:])
 	case "revoke":
 		err = revoke(os.Args[2:])
+	case "backup":
+		err = backup(os.Args[2:])
+	case "restore":
+		err = restore(os.Args[2:])
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
