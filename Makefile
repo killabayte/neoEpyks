@@ -2,7 +2,7 @@ LIVEKIT := v1.14.1
 
 .PHONY: dev build test e2e
 
-## dev: run everything on this computer and print two links to one call
+## dev: run everything on this computer and print invitations
 dev: build .bin/livekit-server
 	@scripts/dev.sh
 

@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { db } from "../playwright.config";
+import { db, keys } from "../playwright.config";
 import { button, enter, everybodyLeaves, invite, listed, look, neod } from "./people";
 
 test.afterEach(everybodyLeaves);
@@ -21,7 +21,8 @@ test("an invitation lets one browser in and keeps it", async ({ browser }) => {
   const file = join(mkdtempSync(join(tmpdir(), "neoepyks-")), "neoepyks.db");
   const address = "http://localhost:18081";
   const start = async () => {
-    const server = spawn("../.bin/neod", ["serve", "-db", file, "-listen", "127.0.0.1:18081"], { stdio: "ignore" });
+    const server = spawn("../.bin/neod", ["serve", "-db", file, "-listen", "127.0.0.1:18081"],
+      { stdio: "ignore", env: { ...process.env, ...keys } });
     await expect.poll(() => fetch(address).then((r) => r.ok, () => false)).toBe(true);
     return async () => {
       const gone = new Promise((resolve) => server.once("exit", resolve));

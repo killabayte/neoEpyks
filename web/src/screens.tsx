@@ -1,40 +1,50 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { Call, CallView, Person, SharedScreen } from "./call";
+import type { ComponentChildren } from "preact";
+import type { Call, Person, SharedScreen } from "./call";
 import { t } from "./texts";
 import { most, zoomable, type Zoom } from "./zoom";
 
-export function Screen({ call, view }: { call: Call; view: CallView }) {
-  const join = () => call.join();
+/** A call before both can speak. The person at the bottom is oneself. */
+export function Ringing({ name, me, status, hint, children }: {
+  name: string;
+  me: string;
+  status: string;
+  hint?: string;
+  children: ComponentChildren;
+}) {
+  return (
+    <main class="call ringing direct">
+      <header class="call-info">
+        <h1><bdi>{name}</bdi></h1>
+        <p role="status">{status}</p>
+      </header>
+      <div class="stage">
+        <ul class="people" role="list"><Caller person={{ id: "", name, me: false, speaking: false, muted: false }} /></ul>
+        <Dots />
+        <ul class="people" role="list"><Caller person={{ id: "", name: me, me: true, speaking: false, muted: false }} /></ul>
+      </div>
+      {hint && <p class="notice"><Icon name="mic" />{hint}</p>}
+      <footer class="actions">{children}</footer>
+    </main>
+  );
+}
 
+export function HangUp({ label = t.hangUp, act }: { label?: string; act: () => void }) {
+  return <button class="round leave" aria-label={label} title={label} onClick={act}><Icon name="hangUp" /></button>;
+}
+
+export function Answer({ label = t.answer, act }: { label?: string; act: () => void }) {
+  return <button class="round answer" aria-label={label} title={label} onClick={act}><Icon name="phone" /></button>;
+}
+
+/** The call that this window holds. */
+export function Screen({ call, name, me, hangUp }: { call: Call; name: string; me: string; hangUp: () => void }) {
+  const { view } = call;
   switch (view.phase) {
-    case "ready":
-      return (
-        <main class="welcome">
-          <div class="brand">neoEpyks</div>
-          <div class="greeting">
-            <div class="portrait" aria-hidden="true">{initials(view.name)}</div>
-            <h1>{t.greeting(view.name)}</h1>
-            <p>{t.invited}</p>
-          </div>
-          <div class="entry">
-            <button onClick={join}><Icon name="phone" />{t.join}</button>
-            <MicHint />
-          </div>
-          <Privacy />
-        </main>
-      );
-    case "joining":
-      return (
-        <main class="welcome">
-          <div class="brand">neoEpyks</div>
-          <div class="greeting">
-            <div class="portrait"><Icon name="phone" /></div>
-            <div role="status"><h1>{t.joining}</h1></div>
-            <MicHint />
-          </div>
-          <Dots />
-        </main>
-      );
+    case "connecting":
+      return <Ringing name={name} me={me} status={t.connecting} hint={t.allowMicrophone}><HangUp act={hangUp} /></Ringing>;
+    case "calling":
+      return <Ringing name={name} me={me} status={t.calling}><HangUp act={hangUp} /></Ringing>;
     case "live": {
       const { screen, myScreen, people } = view;
       const peer = people.find((person) => !person.me);
@@ -92,38 +102,23 @@ export function Screen({ call, view }: { call: Call; view: CallView }) {
                 <Icon name="stop" />
               </button>
             )}
-            <button class="round leave" aria-label={t.leave} title={t.leave} onClick={() => call.leave()}>
-              <Icon name="hangUp" />
-            </button>
+            <HangUp act={hangUp} />
           </footer>
         </main>
       );
     }
-    case "left":
-      return (
-        <main class="welcome">
-          <div class="brand">neoEpyks</div>
-          <div class="greeting">
-            <div class="portrait"><Icon name="hangUp" /></div>
-            <h1>{t.left}</h1>
-          </div>
-          <div class="entry">
-            <button onClick={join}><Icon name="phone" />{t.again}</button>
-          </div>
-        </main>
-      );
-    case "problem": {
-      const retry = view.problem === "microphone" || view.problem === "network";
-      return <ProblemPage problem={view.problem} retry={retry ? join : undefined} />;
-    }
   }
 }
 
-export function ProblemPage({ problem, retry }: { problem: keyof typeof t.problems; retry?: () => void }) {
+export function ProblemPage({ problem, retry, back }: {
+  problem: keyof typeof t.problems;
+  retry?: () => void;
+  back?: () => void;
+}) {
   const [title, advice] = t.problems[problem];
   const icons = {
-    "no-link": "link", link: "link", invitation: "link", microphone: "micOff", network: "network", server: "network",
-    elsewhere: "window", "signed-out": "link",
+    "no-link": "link", invitation: "link", microphone: "micOff", network: "network", server: "network",
+    elsewhere: "phone", "signed-out": "link",
   } as const;
   return (
     <main class="welcome">
@@ -134,6 +129,7 @@ export function ProblemPage({ problem, retry }: { problem: keyof typeof t.proble
         <p>{advice}</p>
       </div>
       {retry && <div class="entry"><button onClick={retry}><Icon name="retry" />{t.retry}</button></div>}
+      {back && <div class="entry"><button onClick={back}><Icon name="back" />{t.backToConversation}</button></div>}
     </main>
   );
 }
@@ -209,10 +205,6 @@ function Dots() {
   return <span class="dots" aria-hidden="true"><i /><i /><i /><i /><i /></span>;
 }
 
-function MicHint() {
-  return <p class="hint"><Icon name="mic" />{t.allowMicrophone}</p>;
-}
-
 export function initials(name: string) {
   return name.trim().split(/\s+/)
     .filter((_, i, words) => i === 0 || i === words.length - 1)
@@ -269,6 +261,7 @@ const paths = {
   window: "M10 5H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-5M10 14 21 3m-7 0h7v7",
   retry: "M3 4v6h6M3.3 10a9 9 0 1 1 1 6.5",
   back: "M20 12H4M11 5l-7 7 7 7",
+  missed: "M4 5l7.5 7.5L20 4M4 11V5h6M3 20c1.5-6 16.5-6 18 0",
   send: "M2 3.2 22 12 2 20.8 4 14l11-2-11-2Z",
 };
 

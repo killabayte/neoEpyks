@@ -1,18 +1,15 @@
 import {
-  ConnectionError,
-  ConnectionErrorReason,
   DisconnectReason,
   Room,
   RoomEvent,
   Track,
   TrackEvent,
   createLocalAudioTrack,
+  type LocalAudioTrack,
   type LocalTrack,
   type Participant,
   type RemoteTrack,
 } from "livekit-client";
-
-export type Problem = "no-link" | "link" | "microphone" | "network" | "elsewhere";
 
 export interface Person {
   id: string;
@@ -32,8 +29,8 @@ export interface SharedScreen {
 export type MyScreen = "off" | "on" | "failed" | "unsupported";
 
 export type CallView =
-  | { phase: "ready"; name: string }
-  | { phase: "joining" }
+  | { phase: "connecting" }
+  | { phase: "calling" }
   | {
       phase: "live";
       people: Person[];
@@ -42,14 +39,15 @@ export type CallView =
       since: number;
       screen: SharedScreen | undefined;
       myScreen: MyScreen;
-    }
-  | { phase: "left" }
-  | { phase: "problem"; problem: Problem };
+    };
 
-/** One voice call. The screens only see CallView and never touch LiveKit. */
+/** The sound and the screens of one call. The pages only see CallView and never touch LiveKit. */
 export class Call {
-  view: CallView;
+  view: CallView = { phase: "connecting" };
+  #microphone: LocalAudioTrack | undefined;
+  #over = false;
   #room: Room | undefined;
+  #joined = false;
   #since = 0;
   #reconnecting = false;
   /** Screens of the others. LiveKit still lists a track while it announces that the track is gone. */
@@ -58,41 +56,53 @@ export class Call {
   #capture: LocalTrack | undefined;
   #captureFailed = false;
 
+  /** lost: the connection broke for good, or another window of this browser took the call over. */
   constructor(
-    private readonly grant: string,
-    private readonly changed: (view: CallView) => void,
-  ) {
-    const name = nameIn(grant);
-    this.view = name === undefined ? { phase: "problem", problem: "no-link" } : { phase: "ready", name };
+    private readonly changed: () => void,
+    private readonly lost: (elsewhere: boolean) => void,
+  ) {}
+
+  /** Asks for the microphone. Must begin in the click handler: browsers tie it and the sound to a user's action. */
+  async prepare(): Promise<boolean> {
+    try {
+      this.#microphone = await createLocalAudioTrack();
+    } catch {
+      return false;
+    }
+    if (this.#over) this.#microphone.stop();
+    return true;
   }
 
-  /** Must run in the click handler: browsers tie sound and the microphone to a user's action. */
-  async join(): Promise<void> {
-    if (this.view.phase === "joining" || this.view.phase === "live") return;
-    this.#show({ phase: "joining" });
+  ring(): void {
+    this.#show({ phase: "calling" });
+  }
 
-    // The microphone comes first, so nobody sits in a call that cannot hear them.
-    let microphone;
-    try {
-      microphone = await createLocalAudioTrack();
-    } catch {
-      return this.#show({ phase: "problem", problem: "microphone" });
-    }
-
+  /** Comes into the room, where nobody hears this person yet. */
+  async join(grant: string): Promise<boolean> {
+    this.#show({ phase: "connecting" });
     const room = new Room();
     this.#room = room;
     this.#listen(room);
     try {
-      await room.connect(location.origin, this.grant);
-      await room.localParticipant.publishTrack(microphone);
-      this.#since = Date.now();
-      this.#showLive();
-    } catch (error) {
-      microphone.stop();
-      this.#close();
-      const refused = error instanceof ConnectionError && error.reason === ConnectionErrorReason.NotAllowed;
-      this.#show({ phase: "problem", problem: refused ? "link" : "network" });
+      await room.connect(location.origin, grant);
+    } catch {
+      return this.#over;
     }
+    this.#joined = true;
+    return true;
+  }
+
+  async speak(muted: boolean): Promise<boolean> {
+    try {
+      if (muted) await this.#microphone!.mute();
+      await this.#room?.localParticipant.publishTrack(this.#microphone!);
+    } catch {
+      return this.#over;
+    }
+    if (this.#over) return true;
+    this.#since = Date.now();
+    this.#showLive();
+    return true;
   }
 
   async setMuted(muted: boolean): Promise<void> {
@@ -150,8 +160,14 @@ export class Call {
   }
 
   leave(): void {
-    this.#close();
-    this.#show({ phase: "left" });
+    this.#over = true;
+    this.#microphone?.stop();
+    this.#capture?.stop();
+    this.#capture = undefined;
+    this.#screens.clear();
+    const room = this.#room;
+    this.#room = undefined;
+    void room?.disconnect();
   }
 
   #listen(room: Room): void {
@@ -184,24 +200,12 @@ export class Call {
       update();
     });
     room.on(RoomEvent.Disconnected, (reason) => {
-      // While joining, connect() itself reports the failure.
-      if (this.#room !== room || this.view.phase !== "live") return;
-      this.#close();
+      // When the page is closed or loaded again, the server gives it time to come back.
+      if (this.#over || reason === DisconnectReason.CLIENT_INITIATED) return;
       const elsewhere = reason === DisconnectReason.DUPLICATE_IDENTITY;
-      this.#show({ phase: "problem", problem: elsewhere ? "elsewhere" : "network" });
+      // While joining, connect() itself reports any other failure.
+      if (elsewhere || this.#joined) this.lost(elsewhere);
     });
-  }
-
-  #close(): void {
-    const room = this.#room;
-    this.#room = undefined;
-    this.#since = 0;
-    this.#reconnecting = false;
-    this.#screens.clear();
-    this.#capture?.stop();
-    this.#capture = undefined;
-    this.#captureFailed = false;
-    void room?.disconnect();
   }
 
   #showLive(): void {
@@ -226,8 +230,9 @@ export class Call {
   }
 
   #show(view: CallView): void {
+    if (this.#over) return;
     this.view = view;
-    this.changed(view);
+    this.changed();
   }
 }
 
@@ -240,15 +245,4 @@ function cancelled(error: unknown): boolean {
 
 function nameOf(person: Participant): string {
   return person.name || person.identity;
-}
-
-/** Reads the name to greet; LiveKit checks the grant itself. */
-function nameIn(grant: string): string | undefined {
-  try {
-    const part = grant.split(".")[1]!.replaceAll("-", "+").replaceAll("_", "/");
-    const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part), (c) => c.charCodeAt(0))));
-    return typeof claims.name === "string" ? claims.name : undefined;
-  } catch {
-    return undefined;
-  }
 }

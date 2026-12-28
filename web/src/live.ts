@@ -1,3 +1,5 @@
+import { page } from "./household";
+
 /** Calls act when a person comes back to the page, or the network does. */
 export function onReturn(act: (event: Event) => void): () => void {
   const visible = (event: Event) => document.hidden || act(event);
@@ -39,7 +41,7 @@ export function listen(device: string, heard: (word: string) => void, lost: () =
   };
   const dial = () => {
     hangUp();
-    line = new WebSocket(`${location.origin.replace("http", "ws")}/api/ws?device=${device}`);
+    line = new WebSocket(`${location.origin.replace("http", "ws")}/api/ws?device=${device}&page=${page}`);
     line.onmessage = ({ data }) => {
       wait();
       heard(data);

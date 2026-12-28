@@ -9,7 +9,7 @@ import (
 )
 
 func TestGrantAllowsOneShortCall(t *testing.T) {
-	signed, err := Grant("key", "secret", "room-1", "alice", "Alice")
+	signed, err := Keys{"key", "secret"}.Grant("room-1", "alice", "Alice")
 	if err != nil {
 		t.Fatal(err)
 	}

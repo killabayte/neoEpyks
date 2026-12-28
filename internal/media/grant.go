@@ -9,7 +9,10 @@ import (
 
 // GrantLifetime limits when a grant can be used to join. LiveKit renews the
 // access of a participant who is already in the call.
-const GrantLifetime = 15 * time.Minute
+const GrantLifetime = time.Minute
+
+// Keys are what neod and the LiveKit server share.
+type Keys struct{ Key, Secret string }
 
 type claims struct {
 	jwt.RegisteredClaims
@@ -28,11 +31,11 @@ type videoGrant struct {
 }
 
 // Grant lets one participant join one call, speak and show a screen in it, nothing else.
-func Grant(key, secret, room, participant, name string) (string, error) {
+func (k Keys) Grant(room, participant, name string) (string, error) {
 	now := time.Now()
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims{
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    key,
+			Issuer:    k.Key,
 			Subject:   participant,
 			NotBefore: jwt.NewNumericDate(now.Add(-10 * time.Second)),
 			ExpiresAt: jwt.NewNumericDate(now.Add(GrantLifetime)),
@@ -45,5 +48,5 @@ func Grant(key, secret, room, participant, name string) (string, error) {
 			CanPublish:        true,
 			CanPublishSources: []string{"microphone", "screen_share"},
 		},
-	}).SignedString([]byte(secret))
+	}).SignedString([]byte(k.Secret))
 }

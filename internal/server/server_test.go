@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/killabayte/neoEpyks/internal/media"
 )
 
 func TestOnlySignallingReachesLiveKit(t *testing.T) {
@@ -20,7 +22,7 @@ func TestOnlySignallingReachesLiveKit(t *testing.T) {
 	}))
 	defer livekit.Close()
 	target, _ := url.Parse(livekit.URL)
-	neod := httptest.NewServer(New(fstest.MapFS{"index.html": {Data: []byte("client")}}, nil, target))
+	neod := httptest.NewServer(New(fstest.MapFS{"index.html": {Data: []byte("client")}}, nil, target, media.Keys{Key: "key", Secret: "secret"}))
 	defer neod.Close()
 
 	for _, request := range []struct{ method, path string }{
@@ -47,7 +49,7 @@ func TestOnlySignallingReachesLiveKit(t *testing.T) {
 
 func TestClientIsServedUnderTheContentPolicy(t *testing.T) {
 	target, _ := url.Parse("http://127.0.0.1:1")
-	neod := httptest.NewServer(New(fstest.MapFS{"index.html": {Data: []byte("client")}}, nil, target))
+	neod := httptest.NewServer(New(fstest.MapFS{"index.html": {Data: []byte("client")}}, nil, target, media.Keys{Key: "key", Secret: "secret"}))
 	defer neod.Close()
 
 	response, err := http.Get(neod.URL)

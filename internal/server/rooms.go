@@ -13,7 +13,8 @@ import (
 
 const maxPayload = 16 << 10
 
-var messageID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+// What the browsers draw themselves: the IDs of messages and of open pages.
+var randomID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // direct finds or starts the conversation with one person.
 func (p people) direct(w http.ResponseWriter, r *http.Request, me store.Session) {
@@ -30,7 +31,7 @@ func (p people) send(w http.ResponseWriter, r *http.Request, me store.Session) {
 	if !read(w, r, &m) {
 		return
 	}
-	if !messageID.MatchString(m.ID) || m.Version < 1 {
+	if !randomID.MatchString(m.ID) || m.Version < 1 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -79,9 +80,9 @@ func read(w http.ResponseWriter, r *http.Request, body any) bool {
 
 func answer(w http.ResponseWriter, body any, err error) {
 	switch {
-	case errors.Is(err, store.ErrNoRoom), errors.Is(err, store.ErrNoAccount):
+	case errors.Is(err, store.ErrNoRoom), errors.Is(err, store.ErrNoAccount), errors.Is(err, errNoCall):
 		w.WriteHeader(http.StatusNotFound)
-	case errors.Is(err, store.ErrConflict):
+	case errors.Is(err, store.ErrConflict), errors.Is(err, errElsewhere):
 		w.WriteHeader(http.StatusConflict)
 	case err != nil:
 		fail(w, "conversation", err)

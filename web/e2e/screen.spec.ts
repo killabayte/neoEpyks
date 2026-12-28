@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { documentTitle } from "../playwright.config";
-import { button, everybodyLeaves, heard, links, pair, person } from "./people";
+import { button, call, everybodyLeaves, heard, pair } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -22,7 +22,7 @@ async function show(owner: Page): Promise<void> {
   await button(owner, "Show my screen").click();
 }
 
-const screen = (page: Page) => page.getByLabel("Alice’s screen", { exact: true });
+const screen = (page: Page) => page.getByLabel(/^Alice \w+’s screen$/);
 
 /** The latest frame that arrived, as a data URL. */
 const frame = (page: Page) =>
@@ -82,7 +82,7 @@ test("a document can be read on the other side", async ({ browser, page: blank }
 const endings: [string, (alice: Page, letter: Page) => Promise<void>][] = [
   ["stopping", (alice) => button(alice, "Stop showing").click()],
   ["closing the window", (_, letter) => letter.close()],
-  ["leaving", (alice) => button(alice, "Leave").click()],
+  ["hanging up", (alice) => button(alice, "Hang up").click()],
 ];
 for (const [name, end] of endings) {
   test(`${name} clears the other side, and showing works again`, async ({ browser }) => {
@@ -93,9 +93,9 @@ for (const [name, end] of endings) {
 
     await end(alice, letter);
     await expect(screen(bob)).toHaveCount(0);
-    await expect(button(bob, "Show my screen")).toBeVisible();
 
-    if (name === "leaving") await button(alice, "Join again").click();
+    if (name === "hanging up") await call(alice, bob);
+    await expect(button(bob, "Show my screen")).toBeVisible();
     if (letter.isClosed()) await openDocument(alice);
     await show(alice);
     await expect(screen(bob)).toBeVisible();
@@ -124,7 +124,7 @@ test("a closed picker changes nothing, a refusal of the system is explained", as
   await expect(screen(bob)).toHaveCount(0);
 });
 
-test("a window chosen after leaving is released at once", async ({ browser }) => {
+test("a window chosen after the call is released at once", async ({ browser }) => {
   const [alice, bob] = await pair(browser);
   await openDocument(alice);
   await alice.evaluate(() => {
@@ -139,19 +139,20 @@ test("a window chosen after leaving is released at once", async ({ browser }) =>
   const capture = () => alice.evaluate(() => (window as any).capture?.readyState);
   await show(alice);
   await expect.poll(capture).toBe("live");
-  await button(alice, "Leave").click();
+  await button(alice, "Hang up").click();
   await alice.evaluate(() => (window as any).choose());
   await expect.poll(capture).toBe("ended");
   await expect(screen(bob)).toHaveCount(0);
 });
 
 test("a browser that cannot capture explains it", async ({ browser }) => {
-  const page = await person(browser, links()[0]!);
-  await page.addInitScript(() => Reflect.deleteProperty(MediaDevices.prototype, "getDisplayMedia"));
-  await page.reload();
-  await button(page, "Join the call").click();
-  await expect(page.getByText("You can view shared screens here.")).toBeVisible();
-  await expect(button(page, "Show my screen")).toHaveCount(0);
+  const [alice, bob] = await pair(browser);
+  await button(bob, "Hang up").click();
+  await bob.addInitScript(() => Reflect.deleteProperty(MediaDevices.prototype, "getDisplayMedia"));
+  await bob.reload();
+  await call(alice, bob);
+  await expect(bob.getByText("You can view shared screens here.")).toBeVisible();
+  await expect(button(bob, "Show my screen")).toHaveCount(0);
 });
 
 /** Where the reader is: how large a point of the document appears, and what is in the middle of the view, from 0 to 1. */
@@ -237,6 +238,6 @@ test("full screen stays while a document comes and goes, and ends with the call"
   await expect(screen(bob)).toHaveCount(0);
   expect(await full()).toBe(true);
   await bob.bringToFront();
-  await button(bob, "Leave").click();
+  await button(bob, "Hang up").click();
   await expect.poll(full).toBe(false);
 });

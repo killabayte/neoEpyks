@@ -13,12 +13,12 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/killabayte/neoEpyks/internal/media"
 	"github.com/killabayte/neoEpyks/internal/store"
 )
 
 func TestLive(t *testing.T) {
-	defer func(before time.Duration) { aliveEvery = before }(aliveEvery)
-	aliveEvery = 50 * time.Millisecond
+	hurry(t, pace{alive: 50 * time.Millisecond, pong: time.Second, ring: time.Hour, miss: time.Hour, check: time.Hour})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 
@@ -29,7 +29,7 @@ func TestLive(t *testing.T) {
 	}
 	defer household.Close()
 	target, _ := url.Parse("http://127.0.0.1:1")
-	neod := httptest.NewServer(New(fstest.MapFS{}, household, target))
+	neod := httptest.NewServer(New(fstest.MapFS{}, household, target, media.Keys{Key: "key", Secret: "secret"}))
 	defer neod.Close()
 	join := func(name, account string) store.Session {
 		invitation, _ := household.Invite("example.org", account)
@@ -58,7 +58,7 @@ func TestLive(t *testing.T) {
 			}
 			if string(word) == "changed" {
 				count++
-			} else if time.Since(start) > aliveEvery {
+			} else if time.Since(start) > usual.alive {
 				return count
 			}
 		}
@@ -138,8 +138,8 @@ func TestLive(t *testing.T) {
 }
 
 func TestASlowPageHoldsUpNobody(t *testing.T) {
-	h := &hub{pages: map[chan struct{}]string{}}
-	changed, leave := h.enter("anna")
+	h := &hub{pages: map[chan struct{}]page{}}
+	changed, leave := h.enter(page{account: "anna"})
 	for range 100 {
 		h.tell(func(string) bool { return true })
 	}

@@ -10,6 +10,9 @@ export interface Event {
   /** Only clients look inside. */
   payload: string;
   at: number;
+  /** Not a message: what became of a call from that account, as the server wrote it down. */
+  call?: "ended" | "declined" | "cancelled" | "missed" | "busy";
+  seconds?: number;
 }
 
 /** "refused": the same request will never succeed. "unreachable": it may, later. */

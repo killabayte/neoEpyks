@@ -1,0 +1,297 @@
+package server
+
+import (
+	"crypto/rand"
+	"errors"
+	"log"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/killabayte/neoEpyks/internal/media"
+	"github.com/killabayte/neoEpyks/internal/store"
+)
+
+var (
+	errNoCall    = errors.New("there is no such call for this device")
+	errElsewhere = errors.New("this person is in another call")
+)
+
+// calls are the calls that ring or run now, each under both of its accounts, so nobody can be in two. They live in
+// memory: a restart ends them. What stays of a call is a line in the conversation.
+type calls struct {
+	media  media.Keys
+	mu     sync.Mutex
+	active map[string]*call
+}
+
+type call struct {
+	id, room       string
+	caller, callee side
+	began          time.Time
+	answered       time.Time // zero while it rings
+}
+
+// side is one of the two people. While it rings, only the account of the callee is known.
+type side struct {
+	account string
+	device  store.Session
+	page    string    // the window that holds the call
+	there   time.Time // when that window was last connected
+	joined  bool      // it got into the LiveKit room at least once
+}
+
+func (s *side) take(device store.Session, page string) {
+	s.device, s.page, s.there = device, page, time.Now()
+}
+
+// of returns the side of a device in this call. Every device of the callee is there while it rings.
+func (c *call) of(me store.Session) *side {
+	switch {
+	case me.Device == c.caller.device.Device:
+		return &c.caller
+	case me.Device == c.callee.device.Device, c.answered.IsZero() && me.ID == c.callee.account:
+		return &c.callee
+	}
+	return nil
+}
+
+// callView is a call as one device sees it.
+type callView struct {
+	ID       string `json:"id"`
+	Person   string `json:"person"` // the other account
+	Incoming bool   `json:"incoming"`
+	Answered bool   `json:"answered"`
+	Page     string `json:"page,omitempty"` // the window of this device that holds the call
+}
+
+func (c *call) view(me store.Session) *callView {
+	view := callView{ID: c.id, Person: c.callee.account, Answered: !c.answered.IsZero(), Page: c.of(me).page}
+	if me.ID == c.callee.account {
+		view.Person, view.Incoming = c.caller.account, true
+	}
+	return &view
+}
+
+// current returns the call of a device, nil if it has none.
+func (cs *calls) current(me store.Session) *callView {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if c := cs.active[me.ID]; c != nil && c.of(me) != nil {
+		return c.view(me)
+	}
+	return nil
+}
+
+// windows are the one that asks and the one that held the call as its person saw it. That is none while it rings for
+// them. A request that comes late, after another window took the call, does nothing.
+type windows struct{ Page, From string }
+
+func (w windows) know(s *side) bool { return s.page == w.Page || s.page == w.From }
+
+// find returns a call and the side of a device in it. It needs the lock, like remove.
+func (cs *calls) find(id string, me store.Session) (*call, *side, error) {
+	if c := cs.active[me.ID]; c != nil && c.id == id {
+		if side := c.of(me); side != nil {
+			return c, side, nil
+		}
+	}
+	return nil, nil, errNoCall
+}
+
+// remove ends a call. Whoever removes it also writes its line, so there is exactly one.
+func (cs *calls) remove(c *call) {
+	delete(cs.active, c.caller.account)
+	delete(cs.active, c.callee.account)
+}
+
+// startCall rings at all devices of a person. No call in the answer means that they are busy.
+func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Session) {
+	var body struct{ Account, Page string }
+	if !read(w, r, &body) {
+		return
+	}
+	if !randomID.MatchString(body.Page) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	room, err := p.store.Direct(me.ID, body.Account)
+	if err != nil {
+		answer(w, nil, err)
+		return
+	}
+	c := &call{id: rand.Text(), room: room, began: time.Now()}
+	c.caller.account, c.callee.account = me.ID, body.Account
+	c.caller.take(me, body.Page)
+
+	busy := false
+	p.calls.mu.Lock()
+	mine, theirs := p.calls.active[me.ID], p.calls.active[body.Account]
+	switch {
+	case mine != nil && mine == theirs && mine.answered.IsZero() && mine.callee.account == me.ID:
+		// Both pressed the button at the same time, so they want to talk.
+		c = mine
+		c.callee.take(me, body.Page)
+		c.answered = time.Now()
+	case mine != nil:
+		err = errElsewhere
+	case theirs != nil:
+		busy = true
+	default:
+		p.calls.active[me.ID], p.calls.active[body.Account] = c, c
+		go p.watch(c)
+	}
+	view := c.view(me)
+	p.calls.mu.Unlock()
+
+	switch {
+	case err != nil:
+		answer(w, nil, err)
+	case busy:
+		p.record(c, "busy")
+		answer(w, nil, nil)
+	default:
+		p.tell(c)
+		answer(w, view, nil)
+	}
+}
+
+// answerCall lets the first device win. The same window may repeat the request.
+func (p people) answerCall(w http.ResponseWriter, r *http.Request, me store.Session) {
+	p.inCall(w, r, me, func(c *call, my *side, page string) (any, error) {
+		if my != &c.callee || !c.answered.IsZero() && my.page != page {
+			return nil, errNoCall
+		}
+		if c.answered.IsZero() {
+			my.take(me, page)
+			c.answered = time.Now()
+		}
+		return struct{}{}, nil
+	})
+}
+
+// joinCall gives the call to the window that asks, and once somebody answered lets it into the LiveKit room.
+func (p people) joinCall(w http.ResponseWriter, r *http.Request, me store.Session) {
+	p.inCall(w, r, me, func(c *call, my *side, page string) (any, error) {
+		if c.answered.IsZero() && my == &c.callee {
+			return nil, errNoCall
+		}
+		my.take(me, page)
+		if c.answered.IsZero() {
+			return struct{}{}, nil
+		}
+		my.joined = true
+		grant, err := p.calls.media.Grant(c.id, me.Device, me.Name)
+		return map[string]string{"grant": grant}, err
+	})
+}
+
+func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
+	act func(c *call, my *side, page string) (any, error)) {
+	var body windows
+	if !read(w, r, &body) {
+		return
+	}
+	if !randomID.MatchString(body.Page) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	p.calls.mu.Lock()
+	c, my, err := p.calls.find(r.PathValue("call"), me)
+	if err == nil && !body.know(my) {
+		err = errNoCall
+	}
+	var result any
+	if err == nil {
+		result, err = act(c, my, body.Page)
+	}
+	p.calls.mu.Unlock()
+	if err == nil {
+		p.tell(c)
+	}
+	answer(w, result, err)
+}
+
+// endCall cancels, declines or hangs up, whatever the moment makes of it. A call that is over stays over, and one that
+// another window took meanwhile goes on. If a window failed, nobody asked for the end, so the call goes on as well while
+// the one that held it before is open.
+func (p people) endCall(w http.ResponseWriter, r *http.Request, me store.Session) {
+	var body struct {
+		windows
+		Failed bool
+	}
+	if !read(w, r, &body) {
+		return
+	}
+	p.calls.mu.Lock()
+	c, my, err := p.calls.find(r.PathValue("call"), me)
+	if err == nil && !body.know(my) && !(body.Failed && !p.hub.shows(my.page)) {
+		err = errNoCall
+	}
+	outcome := "ended"
+	if err == nil {
+		p.calls.remove(c)
+		if c.answered.IsZero() {
+			outcome = "declined"
+			if my == &c.caller {
+				outcome = "cancelled"
+			}
+		}
+	}
+	p.calls.mu.Unlock()
+	if err == nil {
+		p.record(c, outcome)
+	}
+	answer(w, struct{}{}, nil)
+}
+
+// watch ends a call that nobody answers, or that a side left without a word.
+func (p people) watch(c *call) {
+	for range time.Tick(p.pace.check) {
+		p.calls.mu.Lock()
+		if p.calls.active[c.caller.account] != c {
+			p.calls.mu.Unlock()
+			return
+		}
+		outcome := ""
+		if c.answered.IsZero() && time.Since(c.began) > p.pace.ring {
+			outcome = "missed"
+		}
+		for _, side := range []*side{&c.caller, &c.callee} {
+			if p.hub.shows(side.page) {
+				side.there = time.Now()
+			} else if !c.answered.IsZero() && time.Since(side.there) > p.pace.miss {
+				outcome = "ended"
+			}
+			// Perhaps nobody answers the browser's question about the microphone.
+			if !c.answered.IsZero() && !side.joined && time.Since(c.answered) > p.pace.miss {
+				outcome = "ended"
+			}
+		}
+		if outcome != "" {
+			p.calls.remove(c)
+		}
+		p.calls.mu.Unlock()
+		if outcome != "" {
+			p.record(c, outcome)
+			return
+		}
+	}
+}
+
+// record writes the line of a call into the conversation, in the name of the caller. The call was removed before, so
+// nobody else touches it.
+func (p people) record(c *call, outcome string) {
+	seconds := 0
+	if !c.answered.IsZero() {
+		seconds = int(time.Since(c.answered).Seconds())
+	}
+	if err := p.store.Record(c.room, c.caller.device, c.id, outcome, seconds); err != nil {
+		log.Printf("call: %v", err)
+	}
+	p.tell(c)
+}
+
+func (p people) tell(c *call) {
+	p.hub.tell(func(account string) bool { return account == c.caller.account || account == c.callee.account })
+}

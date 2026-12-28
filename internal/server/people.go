@@ -19,6 +19,8 @@ var sessionSecret = regexp.MustCompile(`^[0-9a-f]{64}$`)
 type people struct {
 	store *store.Store
 	hub   *hub
+	calls *calls
+	pace  pace
 }
 
 func (p people) join(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +80,7 @@ func (p people) home(w http.ResponseWriter, r *http.Request, me store.Session) {
 	if cookie, _ := r.Cookie(sessionCookie); err == nil {
 		remember(w, cookie.Value)
 	}
-	answer(w, map[string]any{"me": me.Person, "device": me.Device, "people": contacts}, err)
+	answer(w, map[string]any{"me": me.Person, "device": me.Device, "people": contacts, "call": p.calls.current(me)}, err)
 }
 
 // remember keeps the browser signed in for as long as browsers allow, counted from the last visit.

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/killabayte/neoEpyks/internal/media"
 	"github.com/killabayte/neoEpyks/internal/store"
 )
 
@@ -21,7 +22,7 @@ func TestJoinAndHome(t *testing.T) {
 	}
 	defer household.Close()
 	target, _ := url.Parse("http://127.0.0.1:1")
-	neod := httptest.NewServer(New(fstest.MapFS{}, household, target))
+	neod := httptest.NewServer(New(fstest.MapFS{}, household, target, media.Keys{Key: "key", Secret: "secret"}))
 	defer neod.Close()
 	invitation, _ := household.Invite("example.org", "")
 
@@ -93,7 +94,7 @@ func TestConversation(t *testing.T) {
 	}
 	defer household.Close()
 	target, _ := url.Parse("http://127.0.0.1:1")
-	neod := httptest.NewServer(New(fstest.MapFS{}, household, target))
+	neod := httptest.NewServer(New(fstest.MapFS{}, household, target, media.Keys{Key: "key", Secret: "secret"}))
 	defer neod.Close()
 	for _, name := range []string{"anna", "peter", "eve"} {
 		invitation, _ := household.Invite("example.org", "")

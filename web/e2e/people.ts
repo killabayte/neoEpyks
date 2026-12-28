@@ -1,11 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, type Browser, type BrowserContextOptions, type Page, type WebSocketRoute } from "@playwright/test";
-import { db, keys, site } from "../playwright.config";
-
-export function links(): string[] {
-  const out = execFileSync("../.bin/neod", ["test-links", "-url", site], { env: keys, encoding: "utf8" });
-  return out.trim().split("\n").map((line) => line.slice(line.indexOf("http")));
-}
+import { db, site } from "../playwright.config";
 
 /** Runs a command of the operator. */
 export const neod = (...args: string[]) => execFileSync("../.bin/neod", args, { encoding: "utf8" }).trim();
@@ -15,13 +10,33 @@ export const invite = (...options: string[]) => neod("invite", "-db", db, "-url"
 export const listed = (file: string, name: string) =>
   neod("revoke", "-db", file).split("\n").map((line) => line.split(/\s+/)).find(([first]) => first === name)!;
 
-/** Accepts an invitation in a browser of its own. */
-export async function enter(browser: Browser, link: string, name: string): Promise<Page> {
-  const page = await (await browser.newContext()).newPage();
+/** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), and its tones. */
+export async function enter(browser: Browser, link: string, name: string, options: BrowserContextOptions = {}): Promise<Page> {
+  const context = await browser.newContext({ permissions: ["microphone"], ...options });
+  await context.addInitScript(() => {
+    const all: RTCPeerConnection[] = ((window as any).connections = []);
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor(...args: ConstructorParameters<typeof RTCPeerConnection>) {
+        super(...args);
+        all.push(this);
+      }
+    };
+    const ringing = ((window as any).ringing = new Set<AudioContext>());
+    window.AudioContext = class extends AudioContext {
+      createOscillator() {
+        ringing.add(this);
+        return super.createOscillator();
+      }
+    };
+  });
+  const page = await context.newPage();
   await page.goto(link);
-  await page.getByLabel("Your name").fill(name);
-  await button(page, "Accept the invitation").click();
-  await expect(page.getByRole("heading", { name: `Welcome, ${name}!` })).toBeVisible();
+  if (link.includes("device")) await button(page, "Continue on this device").click();
+  else {
+    await page.getByLabel("Your name").fill(name);
+    await button(page, "Accept the invitation").click();
+  }
+  await expect(page.locator(".profile")).toHaveText(new RegExp(`${name}$`));
   return page;
 }
 
@@ -34,9 +49,9 @@ export const field = (page: Page) => page.getByRole("textbox", { name: "Message"
 export const messages = (page: Page) => page.getByRole("region", { name: "Messages" }).getByRole("listitem");
 
 /** Two people, the first has opened the conversation. Names are unique, because all tests share one household. */
-export async function couple(browser: Browser, one: string, two: string): Promise<[Page, Page]> {
+export async function couple(browser: Browser, one: string, two: string, options?: BrowserContextOptions): Promise<[Page, Page]> {
   const first = await enter(browser, invite(), one);
-  const second = await enter(browser, invite(), two);
+  const second = await enter(browser, invite(), two, options);
   await look(first);
   await contact(first, two).click();
   return [first, second];
@@ -79,32 +94,20 @@ export async function line(page: Page) {
   };
 }
 
-/** Opens a link in its own browser profile and keeps its peer connections for heard(). */
-export async function person(browser: Browser, link: string, options: BrowserContextOptions = {}): Promise<Page> {
-  const page = await (await browser.newContext({ permissions: ["microphone"], ...options })).newPage();
-  await page.addInitScript(() => {
-    const all: RTCPeerConnection[] = ((window as any).connections = []);
-    window.RTCPeerConnection = class extends RTCPeerConnection {
-      constructor(...args: ConstructorParameters<typeof RTCPeerConnection>) {
-        super(...args);
-        all.push(this);
-      }
-    };
-  });
-  // Playwright prints the address of a failed page.goto, so the grant goes in separately.
-  await page.addInitScript((fragment) => history.replaceState(null, "", fragment), new URL(link).hash);
-  await page.goto("/");
-  return page;
-}
-
 export const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+/** The first has the conversation open and calls, the second answers. */
+export async function call(alice: Page, bob: Page): Promise<void> {
+  await button(alice, "Call").click();
+  await button(bob, "Answer").click();
+  for (const page of [alice, bob]) await expect(page.locator("main:not(.ringing) .people li")).toHaveCount(2);
+}
 
 /** Two people in one call. The options describe Bob's device. */
 export async function pair(browser: Browser, options?: BrowserContextOptions): Promise<[alice: Page, bob: Page]> {
-  const [first, second] = links();
-  const both = await Promise.all([person(browser, first!), person(browser, second!, options)]);
-  for (const page of both) await button(page, "Join the call").click();
-  for (const page of both) await page.getByRole("listitem").nth(1).waitFor();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const both = await couple(browser, `Alice ${tag}`, `Bob ${tag}`, options);
+  await call(...both);
   return both;
 }
 
