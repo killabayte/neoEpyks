@@ -32,8 +32,8 @@ export class Phone {
   held: Held | undefined;
   /** Why the last call ended, until the person has read it. */
   problem: { person: string; problem: Problem } | undefined;
-  /** Calls that ended here. The home may still show them for a moment. */
-  private over = new Set<string>();
+  /** Calls that ended here, and when the server knew it. What it said before still shows them. */
+  private over = new Map<string, number>();
   /** A call that rings here, and one that did so for longer than any call does. */
   private ringing: { id: string; timer: number } | undefined;
   private expired: string | undefined;
@@ -41,9 +41,9 @@ export class Phone {
   constructor(private device: string, private changed: () => void, private refresh: () => Promise<void>) {}
 
   /** A call that rings for this person, or that another window holds. */
-  other({ call }: Home): Ring | undefined {
-    if (!call || this.held || this.over.has(call.id) || (!call.answered && call.id === this.expired)) return undefined;
-    return call;
+  other({ call, asked }: Home): Ring | undefined {
+    if (!call || this.held || asked < (this.over.get(call.id) ?? 0)) return undefined;
+    return call.answered || call.id !== this.expired ? call : undefined;
   }
 
   /** The three that follow must run in a click handler. */
@@ -55,7 +55,7 @@ export class Phone {
     if (this.held !== held) return;
     const ring = await ask<Ring | null>(this.device, "/api/calls", { account: person, page });
     if (this.held !== held) {
-      if (ring !== null && typeof ring === "object") void this.end(ring.id);
+      if (ring !== null && typeof ring === "object") void this.end(ring);
       return;
     }
     if (ring === null) return this.drop(); // busy, the conversation says so
@@ -104,23 +104,26 @@ export class Phone {
   }
 
   hangUp(): void {
-    const id = this.held?.id;
+    const { held } = this;
     this.drop();
-    if (id) void this.end(id);
+    if (held?.id) void this.end({ id: held.id, page: held.from });
   }
 
-  /** With a page it goes on if another open window holds it, and is shown again. */
-  async end(id: string, page?: string): Promise<void> {
-    this.over.add(id);
+  /**
+   * If another window took the call meanwhile, it goes on and is shown again. failed: this one could not take it, and
+   * the window that held it before keeps it, if it is still there.
+   */
+  async end({ id, page: from }: Pick<Ring, "id" | "page">, failed = false): Promise<void> {
+    this.over.set(id, Infinity);
     this.changed();
     // Until the server knows it, the other person waits. To end a call twice does no harm.
-    for (let pause = 1000; await ask(this.device, `/api/calls/${id}/end`, { page }) === "unreachable"; pause = Math.min(2 * pause, 8000)) {
+    let pause = 1000;
+    while (await ask(this.device, `/api/calls/${id}/end`, { page, from, failed }) === "unreachable") {
       await new Promise((resolve) => setTimeout(resolve, pause));
+      pause = Math.min(2 * pause, 8000);
     }
+    this.over.set(id, performance.now());
     await this.refresh();
-    if (!page) return;
-    this.over.delete(id);
-    this.changed();
   }
 
   read(): void {
@@ -164,7 +167,12 @@ export class Phone {
       held.joining = false;
       return this.wait(held);
     }
-    if (!(await held.call.join(access.grant, held.muted))) this.fail(held, "network");
+    if (!(await held.call.join(access.grant))) return this.fail(held, "network");
+    // The way in can have taken long. Nobody may hear a window that lost the call meanwhile.
+    const still = await this.access(held);
+    if (this.held !== held) return;
+    if (still === "refused") return this.drop();
+    if (typeof still === "string" || !(await held.call.speak(held.muted))) this.fail(held, "network");
   }
 
   private access = ({ id, from }: Held) =>
@@ -181,7 +189,8 @@ export class Phone {
     held.from = undefined;
     const access = await this.access(held);
     if (this.held !== held) return;
-    if (typeof access === "string") return this.drop();
+    if (access === "refused") return this.drop();
+    if (typeof access === "string") return this.fail(held, "network");
     const again = this.hold(held.person, held.id);
     again.muted = view.phase === "live" ? view.muted : held.muted;
     return this.join(again);
@@ -204,7 +213,7 @@ export class Phone {
     this.drop();
     this.problem = { person: held.person, problem };
     this.changed();
-    void (held.id ? this.end(held.id, page) : this.refresh());
+    void (held.id ? this.end({ id: held.id }, true) : this.refresh());
   }
 
   private drop(): void {

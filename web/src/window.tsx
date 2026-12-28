@@ -159,7 +159,7 @@ function Window({ home, refresh, missed }: {
           choose(other.person);
           void phone.answer(other);
         }} />
-        <HangUp label={t.decline} act={() => phone.end(other.id)} />
+        <HangUp label={t.decline} act={() => phone.end(other)} />
       </Ringing>
     );
   }
@@ -181,7 +181,7 @@ function Window({ home, refresh, missed }: {
             choose(other.person);
             void phone.take(other);
           }} />
-          <HangUp act={() => phone.end(other.id)} />
+          <HangUp act={() => phone.end(other)} />
         </header>
       )}
       <aside class="contacts" aria-label={t.contacts}>

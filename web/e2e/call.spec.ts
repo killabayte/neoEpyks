@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { button, contact, couple, enter, everybodyLeaves, heard, invite, line, listed, messages, pair, write } from "./people";
 import { db } from "../playwright.config";
 
@@ -212,42 +212,80 @@ test("a caller who loses the connection does not ring forever", async ({ browser
   expect(await microphone(one)).toEqual(["ended"]);
 });
 
-test("a window that lost the call does not take it back late", async ({ browser }) => {
-  const [one, two] = await couple(browser, "Larisa", "Fyodor");
-  // The first window asks for its way in and gets the answer only when the second one has the call.
-  let release = () => {};
-  const late = new Promise<void>((resolve) => (release = resolve));
-  let reached = () => {};
-  const asked = new Promise<void>((resolve) => (reached = resolve));
+/**
+ * A call whose first window asks for its way in and gets the answer only after a second one, the tab, took the call over.
+ * The first window does not hear either that it lost the call.
+ */
+async function lateWindow(browser: Browser, names: [string, string]) {
+  const [one, two] = await couple(browser, ...names);
+  const gate = () => {
+    let open = () => {};
+    return { opened: new Promise<void>((resolve) => (open = resolve)), open: () => open() };
+  };
+  const [asked, late] = [gate(), gate()];
   let joins = 0;
   await one.route("**/api/calls/*/join", async (route) => {
     const response = await route.fetch();
     if (joins++ === 0) {
-      reached();
-      await late;
+      asked.open();
+      await late.opened;
     }
     await route.fulfill({ response });
   });
   await button(one, "Call").click();
   await button(two, "Answer").click();
-  await asked;
-  // It does not hear either that it lost the call.
+  await asked.opened;
   await one.route("**/api/home", (route) => route.abort());
   const tab = await one.context().newPage();
   await tab.goto("/");
   await button(tab, "Return to the call").click();
   await expect.poll(() => heard(two)).toBeGreaterThan(0.0001);
+  return { one, two, tab, gate, release: late.open };
+}
+
+test("a window that lost the call is not heard and does not take it back", async ({ browser }) => {
+  const { one, two, tab, gate, release } = await lateWindow(browser, ["Larisa", "Fyodor"]);
   await button(tab, "Mute").click();
-  let returned = 0;
-  tab.on("request", (request) => void (request.url().endsWith("/join") && returned++));
+  const [thrownOut, back] = [gate(), gate()];
+  await tab.route("**/api/calls/*/join", async (route) => {
+    thrownOut.open();
+    await back.opened;
+    await route.continue();
+  });
   release();
-  await expect.poll(() => returned).toBeGreaterThan(0); // LiveKit let the first one in, and the second one came back
-  await expect.poll(() => joins).toBe(2); // the first one was refused
-  await expect(button(one, "Mute")).toHaveCount(0);
+  await thrownOut.opened; // LiveKit let the first one in
+  expect(await heard(two)).toBeLessThan(0.000001);
+  await expect(button(one, "Hang up")).toHaveCount(1); // of the bar, it was refused
+  await expect(button(one, "Return to the call")).toBeVisible();
+  back.open();
   await expect.poll(() => heard(tab)).toBeGreaterThan(0.0001);
   expect(await heard(two)).toBeLessThan(0.000001); // still muted
   await button(tab, "Unmute").click();
   await expect.poll(() => heard(two)).toBeGreaterThan(0.0001);
+});
+
+test("a window that cannot come back ends the call", async ({ browser }) => {
+  const { two, tab, release } = await lateWindow(browser, ["Yadviga", "Savely"]);
+  await tab.route("**/api/calls/*/join", (route) => route.abort());
+  release();
+  await expect(tab.getByRole("heading")).toHaveText("The call was interrupted");
+  await expect(messages(two)).toHaveText(["Today", /^Call ·/]);
+});
+
+test("a decline that comes late does not hang up in another window", async ({ browser }) => {
+  const [one, two] = await couple(browser, "Evdokia", "Trofim");
+  const tab = await two.context().newPage();
+  await tab.goto("/");
+  await button(one, "Call").click();
+  let attempts = 0;
+  const declined = two.waitForResponse("**/api/calls/*/end");
+  await two.route("**/api/calls/*/end", (route) => attempts++ < 2 ? route.abort() : route.continue());
+  await button(two, "Decline").click();
+  await button(tab, "Answer").click();
+  await declined;
+  await expect(two.getByText(/^In a call with Evdokia/)).toBeVisible();
+  await expect.poll(() => heard(tab)).toBeGreaterThan(0.0001);
+  await expect.poll(() => heard(one)).toBeGreaterThan(0.0001);
 });
 
 test("hanging up reaches the server in the end", async ({ browser }) => {

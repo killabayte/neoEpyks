@@ -59,9 +59,9 @@ func (h *household) join(name, account string) {
 func pageOf(name string) string { return strings.Repeat(name, 16) }
 
 // ask sends a request from the page of a person, or from another page of theirs.
-func (h *household) ask(name, method, path string, body map[string]string, answer any) int {
+func (h *household) ask(name, method, path string, body map[string]any, answer any) int {
 	h.t.Helper()
-	if body != nil && body["page"] == "" {
+	if body != nil && body["page"] == nil {
 		body["page"] = pageOf(name)
 	}
 	sent, _ := json.Marshal(body)
@@ -82,13 +82,13 @@ func (h *household) ask(name, method, path string, body map[string]string, answe
 func (h *household) call(name, other string) (*callView, int) {
 	h.t.Helper()
 	var view *callView
-	code := h.ask(name, "POST", "/api/calls", map[string]string{"account": h.who[other].ID}, &view)
+	code := h.ask(name, "POST", "/api/calls", map[string]any{"account": h.who[other].ID}, &view)
 	return view, code
 }
 
 func (h *household) act(name, id, what string) int {
 	h.t.Helper()
-	return h.ask(name, "POST", "/api/calls/"+id+"/"+what, map[string]string{}, nil)
+	return h.ask(name, "POST", "/api/calls/"+id+"/"+what, map[string]any{}, nil)
 }
 
 func (h *household) current(name string) *callView {
@@ -235,7 +235,7 @@ func TestOnlyTheTwoDevicesGetIn(t *testing.T) {
 	view, _ := h.call("a1", "b2")
 	for name, want := range map[string]int{"a1": 200, "b2": 404} {
 		var in struct{ Grant string }
-		if code := h.ask(name, "POST", "/api/calls/"+view.ID+"/join", map[string]string{}, &in); code != want || in.Grant != "" {
+		if code := h.ask(name, "POST", "/api/calls/"+view.ID+"/join", map[string]any{}, &in); code != want || in.Grant != "" {
 			t.Errorf("%s before the answer: %d, %q", name, code, in.Grant)
 		}
 	}
@@ -245,12 +245,12 @@ func TestOnlyTheTwoDevicesGetIn(t *testing.T) {
 	if code := h.act("c4", view.ID, "answer"); code != 200 {
 		t.Errorf("the same answer again: %d", code)
 	}
-	if code := h.ask("c4", "POST", "/api/calls/"+view.ID+"/answer", map[string]string{"page": pageOf("ff")}, nil); code != 404 {
+	if code := h.ask("c4", "POST", "/api/calls/"+view.ID+"/answer", map[string]any{"page": pageOf("ff")}, nil); code != 404 {
 		t.Errorf("another window answers too: %d", code)
 	}
 	for name, want := range map[string]int{"a1": 200, "c4": 200, "b2": 404, "d5": 404, "e3": 404} {
 		var in struct{ Grant string }
-		if code := h.ask(name, "POST", "/api/calls/"+view.ID+"/join", map[string]string{}, &in); code != want {
+		if code := h.ask(name, "POST", "/api/calls/"+view.ID+"/join", map[string]any{}, &in); code != want {
 			t.Errorf("%s joins: %d", name, code)
 		} else if want == 200 {
 			token, err := jwt.Parse(in.Grant, func(*jwt.Token) (any, error) { return []byte("secret"), nil })
@@ -270,7 +270,7 @@ func TestOnlyTheTwoDevicesGetIn(t *testing.T) {
 	if h.act("b2", view.ID, "end"); h.current("a1") == nil {
 		t.Error("the other device ended the call")
 	}
-	if code := h.ask("a1", "POST", "/api/calls/"+view.ID+"/join", map[string]string{"page": "x"}, nil); code != 400 {
+	if code := h.ask("a1", "POST", "/api/calls/"+view.ID+"/join", map[string]any{"page": "x"}, nil); code != 400 {
 		t.Errorf("a page without an ID: %d", code)
 	}
 }
@@ -416,7 +416,7 @@ func TestASideThatIsGoneEndsTheCall(t *testing.T) {
 	view, _ = h.call("a1", "b2")
 	h.act("b2", view.ID, "answer")
 	h.act("a1", view.ID, "join")
-	if code := h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]string{"page": pageOf("ff"), "from": pageOf("b2")}, nil); code != 200 {
+	if code := h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]any{"page": pageOf("ff"), "from": pageOf("b2")}, nil); code != 200 {
 		t.Fatalf("taking over: %d", code)
 	}
 	time.Sleep(600 * time.Millisecond)
@@ -450,9 +450,12 @@ func TestWindows(t *testing.T) {
 	view, _ := h.call("a1", "b2")
 	in := func(want int, what, page, from string) {
 		t.Helper()
-		if code := h.ask("a1", "POST", "/api/calls/"+view.ID+"/"+what, map[string]string{"page": page, "from": from}, nil); code != want {
+		if code := h.ask("a1", "POST", "/api/calls/"+view.ID+"/"+what, map[string]any{"page": page, "from": from}, nil); code != want {
 			t.Fatalf("%s: %d", what, code)
 		}
+	}
+	fail := func(page string) {
+		h.ask("a1", "POST", "/api/calls/"+view.ID+"/end", map[string]any{"page": page, "failed": true}, nil)
 	}
 	first := pageOf("a1")
 	second := h.open("a1", pageOf("ff"))
@@ -467,6 +470,7 @@ func TestWindows(t *testing.T) {
 		in(404, "join", first, "")           // late
 		in(404, "join", first, first)
 		in(200, "end", first, "")
+		fail(first)
 		if seen := h.current("a1"); seen == nil || seen.Page != pageOf("ff") || seen.Answered == ringing {
 			t.Errorf("a1 sees %+v", seen)
 		}
@@ -480,11 +484,30 @@ func TestWindows(t *testing.T) {
 	if h.current("b2") != nil {
 		t.Error("the window that holds the call cannot end it")
 	}
-	// The window from before the reload is gone, so nobody else holds this one.
+	// Any window ends a call if it knows where the call is.
 	view, _ = h.call("a1", "b2")
-	in(200, "end", pageOf("ee"), "")
-	if h.current("b2") != nil {
-		t.Error("it rings on although the only window has a problem")
+	if in(200, "end", pageOf("ee"), pageOf("ff")); h.current("b2") == nil {
+		t.Error("a window ends what it does not know")
+	}
+	if in(200, "end", pageOf("ee"), first); h.current("b2") != nil {
+		t.Error("it rings on")
+	}
+	// The window that held the call is gone, and the one that is there now has a problem.
+	view, _ = h.call("a1", "b2")
+	if fail(pageOf("ff")); h.current("b2") != nil {
+		t.Error("it rings on although nobody can talk")
+	}
+	// One window declines, but meanwhile another one of the same browser answered.
+	view, _ = h.call("a1", "b2")
+	h.act("b2", view.ID, "answer")
+	decline := func() { h.ask("b2", "POST", "/api/calls/"+view.ID+"/end", map[string]any{"page": pageOf("dd")}, nil) }
+	if decline(); h.current("b2") == nil {
+		t.Error("a late decline hangs up")
+	}
+	h.act("b2", view.ID, "end")
+	view, _ = h.call("a1", "b2")
+	if decline(); h.current("a1") != nil {
+		t.Error("it rings on after a decline")
 	}
 }
 

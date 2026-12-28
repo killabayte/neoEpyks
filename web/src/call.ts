@@ -47,6 +47,7 @@ export class Call {
   #microphone: LocalAudioTrack | undefined;
   #over = false;
   #room: Room | undefined;
+  #joined = false;
   #since = 0;
   #reconnecting = false;
   /** Screens of the others. LiveKit still lists a track while it announces that the track is gone. */
@@ -76,15 +77,25 @@ export class Call {
     this.#show({ phase: "calling" });
   }
 
-  async join(grant: string, muted: boolean): Promise<boolean> {
+  /** Comes into the room, where nobody hears this person yet. */
+  async join(grant: string): Promise<boolean> {
     this.#show({ phase: "connecting" });
     const room = new Room();
     this.#room = room;
     this.#listen(room);
     try {
-      if (muted) await this.#microphone!.mute();
       await room.connect(location.origin, grant);
-      await room.localParticipant.publishTrack(this.#microphone!);
+    } catch {
+      return this.#over;
+    }
+    this.#joined = true;
+    return true;
+  }
+
+  async speak(muted: boolean): Promise<boolean> {
+    try {
+      if (muted) await this.#microphone!.mute();
+      await this.#room?.localParticipant.publishTrack(this.#microphone!);
     } catch {
       return this.#over;
     }
@@ -193,7 +204,7 @@ export class Call {
       if (this.#over || reason === DisconnectReason.CLIENT_INITIATED) return;
       const elsewhere = reason === DisconnectReason.DUPLICATE_IDENTITY;
       // While joining, connect() itself reports any other failure.
-      if (elsewhere || this.#since !== 0) this.lost(elsewhere);
+      if (elsewhere || this.#joined) this.lost(elsewhere);
     });
   }
 

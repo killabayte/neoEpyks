@@ -83,6 +83,12 @@ func (cs *calls) current(me store.Session) *callView {
 	return nil
 }
 
+// windows are the one that asks and the one that held the call as its person saw it. That is none while it rings for
+// them. A request that comes late, after another window took the call, does nothing.
+type windows struct{ Page, From string }
+
+func (w windows) know(s *side) bool { return s.page == w.Page || s.page == w.From }
+
 // find returns a call and the side of a device in it. It needs the lock, like remove.
 func (cs *calls) find(id string, me store.Session) (*call, *side, error) {
 	if c := cs.active[me.ID]; c != nil && c.id == id {
@@ -152,7 +158,7 @@ func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Sessi
 
 // answerCall lets the first device win. The same window may repeat the request.
 func (p people) answerCall(w http.ResponseWriter, r *http.Request, me store.Session) {
-	p.inCall(w, r, me, func(c *call, my *side, page, _ string) (any, error) {
+	p.inCall(w, r, me, func(c *call, my *side, page string) (any, error) {
 		if my != &c.callee || !c.answered.IsZero() && my.page != page {
 			return nil, errNoCall
 		}
@@ -164,11 +170,10 @@ func (p people) answerCall(w http.ResponseWriter, r *http.Request, me store.Sess
 	})
 }
 
-// joinCall lets the window that holds the call into the LiveKit room, once somebody answered. Another window of the
-// device takes the call over if it names the window that holds it, so a request that comes late takes nothing back.
+// joinCall gives the call to the window that asks, and once somebody answered lets it into the LiveKit room.
 func (p people) joinCall(w http.ResponseWriter, r *http.Request, me store.Session) {
-	p.inCall(w, r, me, func(c *call, my *side, page, from string) (any, error) {
-		if c.answered.IsZero() && my == &c.callee || my.page != page && my.page != from {
+	p.inCall(w, r, me, func(c *call, my *side, page string) (any, error) {
+		if c.answered.IsZero() && my == &c.callee {
 			return nil, errNoCall
 		}
 		my.take(me, page)
@@ -182,8 +187,8 @@ func (p people) joinCall(w http.ResponseWriter, r *http.Request, me store.Sessio
 }
 
 func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
-	act func(c *call, my *side, page, from string) (any, error)) {
-	var body struct{ Page, From string }
+	act func(c *call, my *side, page string) (any, error)) {
+	var body windows
 	if !read(w, r, &body) {
 		return
 	}
@@ -193,9 +198,12 @@ func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
 	}
 	p.calls.mu.Lock()
 	c, my, err := p.calls.find(r.PathValue("call"), me)
+	if err == nil && !body.know(my) {
+		err = errNoCall
+	}
 	var result any
 	if err == nil {
-		result, err = act(c, my, body.Page, body.From)
+		result, err = act(c, my, body.Page)
 	}
 	p.calls.mu.Unlock()
 	if err == nil {
@@ -204,16 +212,20 @@ func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
 	answer(w, result, err)
 }
 
-// endCall cancels, declines or hangs up, whatever the moment makes of it. A call that is over stays over. A window
-// that names itself had a problem, and that does not end a call which another open window holds.
+// endCall cancels, declines or hangs up, whatever the moment makes of it. A call that is over stays over, and one that
+// another window took meanwhile goes on. If a window failed, nobody asked for the end, so the call goes on as well while
+// the one that held it before is open.
 func (p people) endCall(w http.ResponseWriter, r *http.Request, me store.Session) {
-	var body struct{ Page string }
+	var body struct {
+		windows
+		Failed bool
+	}
 	if !read(w, r, &body) {
 		return
 	}
 	p.calls.mu.Lock()
 	c, my, err := p.calls.find(r.PathValue("call"), me)
-	if err == nil && body.Page != "" && my.page != body.Page && p.hub.shows(my.page) {
+	if err == nil && !body.know(my) && !(body.Failed && !p.hub.shows(my.page)) {
 		err = errNoCall
 	}
 	outcome := "ended"
