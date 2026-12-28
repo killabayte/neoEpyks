@@ -255,8 +255,16 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 }
 
 .contact .portrait { font-size: 1.2rem; background: #aeddef; }
-.contacts li:nth-child(2) .portrait { color: #244478; background: #ccdff8; }
-.contacts li:nth-child(3) .portrait { color: #305163; background: #d7e8ef; }
+.contact .tint-1, .peer .tint-1, .history .tint-1 { color: #244478; background: #ccdff8; }
+.contact .tint-2, .peer .tint-2, .history .tint-2 { color: #305163; background: #d7e8ef; }
+.contact[aria-current] { background: #c7ecfc; font-weight: 500; }
+.contact:focus-visible, .history:focus-visible { outline-offset: -3px; }
+.unread { position: relative; margin-left: auto; font-weight: 600; color: #9b4600; }
+.spoken { position: absolute; overflow: hidden; clip-path: inset(50%); width: 1px; height: 1px; white-space: nowrap; }
+@media (hover: hover) {
+  .contacts .contact:hover { background: #ddf5fd; }
+}
+
 .empty {
   display: flex;
   flex-direction: column;
@@ -285,6 +293,150 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
   .messenger .language { color: white; }
   .profile { padding-right: 7rem; }
   .empty { display: none; }
+}
+
+/* Conversation */
+.thread {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: white;
+  container-type: inline-size;
+}
+
+.peer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 90px;
+  padding: 8px 18px;
+  border-bottom: 1px solid #e0edf2;
+}
+.peer .portrait { font-size: 1.5rem; }
+.peer h1 { font-size: 1.65rem; }
+.peer .back { display: none; }
+
+.history, .composer {
+  --side: max(5cqw, (100cqw - 56rem) / 2);
+  padding-inline: var(--side);
+}
+
+/* A reversed column counts its place from the end, so new and earlier messages do not move it. */
+.history {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column-reverse;
+  padding-block: 1.15rem;
+}
+.history ol { margin: 0 0 auto; padding: 0; list-style: none; }
+
+.history li {
+  display: grid;
+  grid-template-columns: 50px minmax(0, 1fr) 64px;
+  align-items: start;
+  line-height: 1.4;
+}
+
+.history li + li { margin-top: 1.1rem; }
+.history .day { display: block; color: #00749f; text-align: center; font-size: .95rem; }
+.history .portrait { font-size: 1.06rem; }
+.history time {
+  grid-column: 3;
+  text-align: right;
+  font-size: .84rem;
+  padding-top: .7em;
+  color: #4e6d7f;
+}
+.history p { grid-column: 2; padding: 8px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.incoming p, .outgoing p { position: relative; border-radius: 4px; background: #c7ecfc; }
+.incoming p { margin-right: 36px; }
+.outgoing p { margin-left: 36px; background: #e4f7fc; }
+.incoming p::before, .outgoing p::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  width: 9px;
+  height: 9px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+.incoming p::before { left: -3px; }
+.outgoing p::after { right: -3px; }
+
+.pending p { opacity: .65; }
+.refused p { background: #fbe4e6; }
+.history small {
+  grid-column: 2;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  margin: .2rem 0 0 36px;
+  font-size: .84rem;
+  color: #4e6d7f;
+}
+.refused small { color: #b31b30; }
+.history button { flex: none; padding: 0 .8rem; color: #006b93; background: transparent; }
+.history button:hover { text-decoration: underline; }
+/* Otherwise the browser holds on to the button that asked for the earlier messages. */
+.history .notice {
+  overflow-anchor: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  color: #48606d;
+}
+
+.composer {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding-block: .75rem 1.5rem;
+  padding-left: calc(var(--side) + 50px);
+}
+.composer textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  max-height: 9.5rem;
+  field-sizing: content;
+  resize: none;
+  line-height: 1.4;
+  padding: 11px 12px;
+  border: 1px solid #0089b8;
+  border-radius: 0;
+  background: white;
+}
+.composer textarea::placeholder { color: #486b7b; opacity: 1; }
+.composer textarea:focus { background: #e4f7fc; }
+
+@container (max-width: 560px) {
+  .history, .composer { --side: 12px; }
+  .history li { grid-template-columns: 0 minmax(0, 1fr) 54px; }
+  .history .portrait { display: none; }
+  .history p { padding-inline: 10px; }
+  .history li + li { margin-top: .85rem; }
+  .incoming p { margin-right: 24px; }
+  .outgoing p { margin-left: 24px; }
+  .composer { padding: .6rem var(--side); border-top: 1px solid #bcdbe6; }
+}
+
+@media (max-width: 740px), (orientation: landscape) and (max-height: 490px) {
+  .selected .contacts { display: none; }
+  .peer .back { display: inline-grid; }
+  .peer { padding: 6px 8px; gap: .6rem; min-height: 68px; }
+  .peer .portrait { font-size: 1.2rem; }
+  .peer h1 { font-size: 1.45rem; }
+}
+
+@media (forced-colors: active) {
+  .contact[aria-current] { border-left: 5px solid Highlight; }
+  .incoming p, .outgoing p { border: 1px solid CanvasText; }
+  .incoming p::before, .outgoing p::after { display: none; }
 }
 
 /* Voice call */

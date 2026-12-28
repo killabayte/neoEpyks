@@ -35,6 +35,29 @@ CREATE TABLE invites (
 	account_id TEXT REFERENCES accounts (id), -- NULL invites somebody new
 	expires_at INTEGER NOT NULL,
 	device_id  TEXT REFERENCES devices (id)   -- NULL until the link is used
+) STRICT;`, `
+CREATE TABLE rooms ( -- a conversation
+	id         TEXT PRIMARY KEY,
+	home       TEXT NOT NULL,
+	pair       TEXT UNIQUE, -- both accounts of a direct conversation, the smaller ID first
+	created_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE members (
+	room_id    TEXT NOT NULL REFERENCES rooms (id),
+	account_id TEXT NOT NULL REFERENCES accounts (id),
+	seen_seq   INTEGER NOT NULL DEFAULT 0, -- for this person only, not a read receipt
+	PRIMARY KEY (room_id, account_id)
+) STRICT;
+CREATE TABLE events ( -- append-only
+	room_id          TEXT NOT NULL REFERENCES rooms (id),
+	seq              INTEGER NOT NULL,
+	sender_device_id TEXT NOT NULL REFERENCES devices (id),
+	message_id       TEXT NOT NULL,
+	version          INTEGER NOT NULL,
+	payload          TEXT NOT NULL,    -- never interpreted here
+	committed_at     INTEGER NOT NULL, -- milliseconds
+	PRIMARY KEY (room_id, seq),
+	UNIQUE (sender_device_id, message_id)
 ) STRICT;`}
 
 // Create opens the household and starts a new one if the file is missing.

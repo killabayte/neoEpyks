@@ -2,7 +2,7 @@
 
 An open-source family messenger in the spirit of the old Skype, on your own server: messages, calls and screen sharing for a small circle of people, with no phone number and no vendor account.
 
-**Status: the first steps of the [MVP](docs/MVP.md).** People join through an invitation link and see each other in their contacts. Two browsers on one computer can hold a voice call and read a document together that one of them shows. Chat and calls over the internet are the next [issues](https://github.com/killabayte/neoEpyks/milestone/1). It is not ready for family use.
+**Status: the first steps of the [MVP](docs/MVP.md).** People join through an invitation link, see each other in their contacts and leave each other messages. Two browsers on one computer can hold a voice call and read a document together that one of them shows. Messages that appear by themselves and calls from the contacts are the next [issues](https://github.com/killabayte/neoEpyks/milestone/1). It is not ready for family use.
 
 > This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.
 
@@ -39,14 +39,20 @@ It prints a link that lets one browser in, once, within seven days. The person e
 | `neod revoke` | Lists everybody with the IDs of their accounts and browsers |
 | `neod revoke DEVICE` | Signs that browser out for good |
 
-The people are kept in `neoepyks.db`, which `make dev` creates in this folder. The local trial is tested in Chrome. Without HTTPS some browsers, for example Safari, do not keep the session. People in the list cannot be written to or called yet, those are issues [7](https://github.com/killabayte/neoEpyks/issues/7) and [9](https://github.com/killabayte/neoEpyks/issues/9).
+The people and their messages are kept in `neoepyks.db`, which `make dev` creates in this folder. The local trial is tested in Chrome. Without HTTPS some browsers, for example Safari, do not keep the session.
+
+## Leave a message
+
+Choose somebody in the contacts and write. They need not be there: the message waits on the server, and the contacts show how many are unread. Without a connection it waits in your browser and is sent later, once, also after a reload.
+
+A conversation does not update by itself yet ([issue 8](https://github.com/killabayte/neoEpyks/issues/8)). It asks for news when you open it, when you send something and when you return to the window. Calls from the contacts are [issue 9](https://github.com/killabayte/neoEpyks/issues/9).
 
 ## Development
 
 | Command | What it does |
 | --- | --- |
 | `make test` | Type-checks and builds the client, then vets and tests the server |
-| `make e2e` | Real Chrome profiles accept invitations, hold a call and read a shared document through a real server and LiveKit |
+| `make e2e` | Real Chrome profiles accept invitations, leave messages, hold a call and read a shared document through a real server and LiveKit |
 
 - [docs/MVP.md](docs/MVP.md): what the MVP is and what it leaves out
 - [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md): the long-term design

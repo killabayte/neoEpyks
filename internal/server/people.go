@@ -36,28 +36,43 @@ func (p people) join(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (p people) home(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil {
-		w.WriteHeader(http.StatusUnauthorized)
-		return
+// signedIn lets only requests with a session through.
+func (p people) signedIn(next func(http.ResponseWriter, *http.Request, store.Session)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie(sessionCookie)
+		if err != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch me, err := p.store.Who(cookie.Value); {
+		case errors.Is(err, store.ErrNoSession):
+			w.WriteHeader(http.StatusGone) // was signed in once
+		case err != nil:
+			fail(w, "session", err)
+		default:
+			next(w, r, me)
+		}
 	}
-	me, err := p.store.Who(cookie.Value)
-	if errors.Is(err, store.ErrNoSession) {
-		w.WriteHeader(http.StatusGone) // was signed in once
-		return
-	} else if err != nil {
-		fail(w, "home", err)
-		return
+}
+
+// asDevice also makes sure that the page belongs to the session. Somebody can sign in anew in another tab while a
+// message is on its way, and it must not arrive a second time or under another name.
+func (p people) asDevice(next func(http.ResponseWriter, *http.Request, store.Session)) http.HandlerFunc {
+	return p.signedIn(func(w http.ResponseWriter, r *http.Request, me store.Session) {
+		if r.Header.Get("Device") != me.Device {
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		next(w, r, me)
+	})
+}
+
+func (p people) home(w http.ResponseWriter, r *http.Request, me store.Session) {
+	contacts, err := p.store.Contacts(me.ID)
+	if cookie, _ := r.Cookie(sessionCookie); err == nil {
+		remember(w, cookie.Value)
 	}
-	others, err := p.store.Others(me.ID)
-	if err != nil {
-		fail(w, "home", err)
-		return
-	}
-	remember(w, cookie.Value)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"me": me, "people": others})
+	answer(w, map[string]any{"me": me.Person, "device": me.Device, "people": contacts}, err)
 }
 
 // remember keeps the browser signed in for as long as browsers allow, counted from the last visit.

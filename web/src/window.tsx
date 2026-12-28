@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { TargetedSubmitEvent } from "preact";
 import { accept, visit, type Home, type Invitation, type Visit } from "./household";
+import { Outbox } from "./messages";
 import { Icon, Privacy, ProblemPage, initials } from "./screens";
 import { other, speak, t } from "./texts";
+import { Portrait, Thread } from "./thread";
 
 /** The main window, or the way into it. */
 export function Household(props: { invitation: Invitation | undefined }) {
@@ -18,8 +20,15 @@ export function Household(props: { invitation: Invitation | undefined }) {
   };
   useEffect(() => {
     void refresh();
+    const back = () => document.hidden || void refresh();
     addEventListener("focus", refresh);
-    return () => removeEventListener("focus", refresh);
+    addEventListener("online", refresh);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      removeEventListener("focus", refresh);
+      removeEventListener("online", refresh);
+      document.removeEventListener("visibilitychange", back);
+    };
   }, []);
 
   // People come back through the link in their messenger. It is only an entrance then, used or not.
@@ -27,10 +36,10 @@ export function Household(props: { invitation: Invitation | undefined }) {
   useEffect(() => {
     if (!inside) return;
     setInvitation(undefined);
-    history.replaceState(null, "", location.pathname);
+    history.replaceState(history.state, "", location.pathname);
   }, [inside]);
 
-  if (typeof home === "object") return <Window home={home} />;
+  if (typeof home === "object") return <Window key={home.device} home={home} refresh={refresh} />;
   if (home === "loading") return <main class="welcome"><div class="brand">neoEpyks</div></main>;
   if (home === "unreachable") return <ProblemPage problem="server" retry={refresh} />;
   if (invitation === "refused") return <ProblemPage problem="invitation" />;
@@ -84,10 +93,34 @@ function Invited({ invitation, entered, refused }: {
   );
 }
 
-function Window({ home: { me, people } }: { home: Home }) {
+function Window({ home, refresh }: { home: Home; refresh: () => Promise<void> }) {
+  const { me, people } = home;
+  const [, redraw] = useState(0);
+  const [outbox] = useState(() => new Outbox(me.id, home.device, () => redraw((n) => n + 1), refresh));
+  useEffect(() => void outbox.flush(), [home]);
+  useEffect(() => () => outbox.stop(), []);
+
+  // The browser's own Back leads from a conversation to the contacts, and a reload stays in it.
+  const [chosen, setChosen] = useState<string | undefined>(history.state?.person);
+  const person = people.find(({ id }) => id === chosen);
+  useEffect(() => {
+    const moved = () => {
+      setChosen(history.state?.person);
+      void refresh();
+    };
+    addEventListener("popstate", moved);
+    return () => removeEventListener("popstate", moved);
+  }, []);
+  const choose = (id: string) => {
+    if (person) history.replaceState({ person: id }, "");
+    else history.pushState({ person: id }, "");
+    setChosen(id);
+    void refresh();
+  };
+
   return (
-    <main class="messenger">
-      <OtherLanguage />
+    <main class={person ? "messenger selected" : "messenger"}>
+      {!person && <OtherLanguage />}
       <aside class="contacts" aria-label={t.contacts}>
         <header class="profile">
           <span class="portrait" aria-hidden="true">{initials(me.name)}</span>
@@ -96,18 +129,25 @@ function Window({ home: { me, people } }: { home: Home }) {
         <h2>{t.contacts}</h2>
         {people.length === 0 && <p class="contact">{t.nobodyElse}</p>}
         <ul role="list">
-          {people.map((person) => (
-            <li key={person.id} class="contact">
-              <span class="portrait" aria-hidden="true">{initials(person.name)}</span>
-              <bdi>{person.name}</bdi>
+          {people.map((contact) => (
+            <li key={contact.id}>
+              <button class="contact" aria-current={contact === person || undefined} onClick={() => choose(contact.id)}>
+                <Portrait person={contact} />
+                <bdi>{contact.name}</bdi>
+                {contact.unread > 0 && (
+                  <span class="unread"><span class="spoken">{t.unread} </span>{contact.unread}</span>
+                )}
+              </button>
             </li>
           ))}
         </ul>
       </aside>
-      <section class="empty">
-        <h1>{t.welcome(me.name)}</h1>
-        <p>{t.signedIn}</p>
-      </section>
+      {person ? <Thread key={person.id} home={home} person={person} outbox={outbox} refresh={refresh} /> : (
+        <section class="empty">
+          <h1>{t.welcome(me.name)}</h1>
+          <p>{t.signedIn}</p>
+        </section>
+      )}
     </main>
   );
 }

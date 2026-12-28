@@ -24,14 +24,14 @@
         </li>
         <li>
           <button class="contact" type="button">
-            <span class="portrait" aria-hidden="true">М<svg class="presence" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 8 2.5 2.5L12 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="portrait tint-1" aria-hidden="true">М<svg class="presence" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 8 2.5 2.5L12 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             <span>Мария<small>В сети</small></span>
             <span class="unread" aria-label="2 непрочитанных сообщения">2</span>
           </button>
         </li>
         <li>
           <button class="contact" type="button">
-            <span class="portrait" aria-hidden="true">О<span class="presence offline" aria-hidden="true"></span></span>
+            <span class="portrait tint-2" aria-hidden="true">О<span class="presence offline" aria-hidden="true"></span></span>
             <span>Олег<small>Не в сети</small></span>
           </button>
         </li>
@@ -51,7 +51,7 @@
           <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M6 2c1 0 1.5.5 1.9 1.4l1.5 3.8c.3.8.1 1.5-.5 2.1l-1.6 1.5a15 15 0 0 0 5.9 5.9l1.5-1.6c.6-.6 1.3-.8 2.1-.5l3.8 1.5c.9.4 1.4.9 1.4 1.9v1.5c0 1.4-1.1 2.5-2.5 2.5C10 22 2 14 2 4.5 2 3.1 3.1 2 4.5 2Z"/></svg>
         </button>
       </header>
-      <ol class="history" aria-label="Переписка" tabindex="0">
+      <div class="history" role="region" aria-label="Переписка" tabindex="0"><ol role="list">
         <li class="day">Сегодня</li>
         <li class="incoming" aria-label="Анна">
           <span class="portrait" aria-hidden="true">А</span>
@@ -86,7 +86,7 @@
           <p>Давай. Позвони мне, я покажу свой экран.</p>
           <time>10:37</time>
         </li>
-      </ol>
+      </ol></div>
       <div class="composer">
         <textarea rows="1" aria-label="Сообщение" placeholder="Введите сообщение"></textarea>
         <button type="button" class="round" aria-label="Отправить" title="Отправить">

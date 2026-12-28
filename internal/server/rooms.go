@@ -1,0 +1,86 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"strconv"
+
+	"github.com/killabayte/neoEpyks/internal/store"
+)
+
+const maxPayload = 16 << 10
+
+var messageID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// direct finds or starts the conversation with one person.
+func (p people) direct(w http.ResponseWriter, r *http.Request, me store.Session) {
+	var body struct{ Account string }
+	if !read(w, r, &body) {
+		return
+	}
+	room, err := p.store.Direct(me.ID, body.Account)
+	answer(w, map[string]string{"room": room}, err)
+}
+
+func (p people) send(w http.ResponseWriter, r *http.Request, me store.Session) {
+	var m store.Message
+	if !read(w, r, &m) {
+		return
+	}
+	if !messageID.MatchString(m.ID) || m.Version < 1 {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if len(m.Payload) > maxPayload {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	}
+	event, err := p.store.Send(r.PathValue("room"), me, m)
+	answer(w, event, err)
+}
+
+func (p people) events(w http.ResponseWriter, r *http.Request, me store.Session) {
+	after := int64(-1)
+	if text := r.FormValue("after"); text != "" {
+		var err error
+		if after, err = strconv.ParseInt(text, 10, 64); err != nil || after < 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	}
+	events, err := p.store.Events(r.PathValue("room"), me.ID, after)
+	answer(w, events, err)
+}
+
+func (p people) see(w http.ResponseWriter, r *http.Request, me store.Session) {
+	var body struct{ Seq int64 }
+	if !read(w, r, &body) {
+		return
+	}
+	answer(w, struct{}{}, p.store.See(r.PathValue("room"), me.ID, body.Seq))
+}
+
+// read takes the JSON of a request. A payload can grow up to six times when it is escaped.
+func read(w http.ResponseWriter, r *http.Request, body any) bool {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*maxPayload+1024)).Decode(body) != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func answer(w http.ResponseWriter, body any, err error) {
+	switch {
+	case errors.Is(err, store.ErrNoRoom), errors.Is(err, store.ErrNoAccount):
+		w.WriteHeader(http.StatusNotFound)
+	case errors.Is(err, store.ErrConflict):
+		w.WriteHeader(http.StatusConflict)
+	case err != nil:
+		fail(w, "conversation", err)
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(body)
+	}
+}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -82,5 +83,86 @@ func TestJoinAndHome(t *testing.T) {
 	}
 	if got := response.Header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control = %q", got)
+	}
+}
+
+func TestConversation(t *testing.T) {
+	household, err := store.Create(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer household.Close()
+	target, _ := url.Parse("http://127.0.0.1:1")
+	neod := httptest.NewServer(New(fstest.MapFS{}, household, target))
+	defer neod.Close()
+	for _, name := range []string{"anna", "peter", "eve"} {
+		invitation, _ := household.Invite("example.org", "")
+		if err := household.Join(invitation, name, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var device func(who string) string
+	call := func(who, method, path, body string) (int, string) {
+		t.Helper()
+		r, _ := http.NewRequest(method, neod.URL+path, strings.NewReader(body))
+		if who != "" {
+			r.Header.Set("Cookie", sessionCookie+"="+who)
+			r.Header.Set("Device", device(who))
+		}
+		response, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		text, _ := io.ReadAll(response.Body)
+		return response.StatusCode, strings.TrimSpace(string(text))
+	}
+	peter, _ := household.Who("peter")
+	device = func(who string) string { session, _ := household.Who(who); return session.Device }
+	_, body := call("anna", "POST", "/api/direct", `{"account":"`+peter.ID+`"}`)
+	var direct struct{ Room string }
+	if err := json.Unmarshal([]byte(body), &direct); err != nil || direct.Room == "" {
+		t.Fatalf("direct: %s", body)
+	}
+	events := "/api/rooms/" + direct.Room + "/events"
+	seen := "/api/rooms/" + direct.Room + "/seen"
+	id := strings.Repeat("0a", 16)
+	message := func(id, version, payload string) string {
+		text, _ := json.Marshal(payload)
+		return `{"id":"` + id + `","version":` + version + `,"payload":` + string(text) + `}`
+	}
+
+	for _, test := range []struct {
+		what, who, method, path, body string
+		want                          int
+	}{
+		{"nobody writes", "", "POST", events, message(id, "1", "x"), 401},
+		{"nobody reads", "", "GET", events, "", 401},
+		{"an ended session", "gone", "GET", events, "", 410},
+		{"weak ID", "anna", "POST", events, message("1", "1", "x"), 400},
+		{"no version", "anna", "POST", events, message(id, "0", "x"), 400},
+		{"too long", "anna", "POST", events, message(id, "1", strings.Repeat("x", maxPayload+1)), 413},
+		{"longest, all escaped", "anna", "POST", events, message(id, "1", strings.Repeat("\x01", maxPayload)), 200},
+		{"repeated", "anna", "POST", events, message(id, "1", strings.Repeat("\x01", maxPayload)), 200},
+		{"other content", "anna", "POST", events, message(id, "1", "x"), 409},
+		{"a stranger writes", "eve", "POST", events, message(id, "1", "x"), 404},
+		{"a stranger reads", "eve", "GET", events, "", 404},
+		{"a stranger marks", "eve", "POST", seen, `{"seq":1}`, 404},
+		{"no such place", "peter", "GET", events + "?after=x", "", 400},
+		{"read", "peter", "GET", events + "?after=0", "", 200},
+		{"mark", "peter", "POST", seen, `{"seq":1}`, 200},
+		{"mark the future", "peter", "POST", seen, `{"seq":2}`, 404},
+	} {
+		if got, body := call(test.who, test.method, test.path, test.body); got != test.want {
+			t.Errorf("%s: %d %.80s, want %d", test.what, got, body, test.want)
+		}
+	}
+	// The page was opened for another session than the browser has now.
+	device = func(string) string { return peter.Device }
+	if got, body := call("anna", "POST", events, message(strings.Repeat("0b", 16), "1", "x")); got != 410 {
+		t.Errorf("a page of another session writes: %d %s", got, body)
+	}
+	if _, body := call("peter", "GET", events, ""); strings.Count(body, `"seq"`) != 1 {
+		t.Errorf("Peter reads %.200s", body)
 	}
 }

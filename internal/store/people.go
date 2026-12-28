@@ -27,6 +27,12 @@ type Person struct {
 	Name string `json:"name"`
 }
 
+// Session is a person at one of their devices.
+type Session struct {
+	Person
+	Device string
+}
+
 type Device struct {
 	ID      string
 	Joined  time.Time
@@ -103,34 +109,14 @@ func (s *Store) Join(token, session, name string) error {
 }
 
 // Who returns the person behind a session secret.
-func (s *Store) Who(session string) (Person, error) {
-	var p Person
-	err := s.db.QueryRow(`SELECT a.id, a.name FROM devices d JOIN accounts a ON a.id = d.account_id
-		WHERE d.session_hash = ? AND d.revoked_at IS NULL`, hash(session)).Scan(&p.ID, &p.Name)
+func (s *Store) Who(session string) (Session, error) {
+	var who Session
+	err := s.db.QueryRow(`SELECT a.id, a.name, d.id FROM devices d JOIN accounts a ON a.id = d.account_id
+		WHERE d.session_hash = ? AND d.revoked_at IS NULL`, hash(session)).Scan(&who.ID, &who.Name, &who.Device)
 	if errors.Is(err, sql.ErrNoRows) {
-		return p, ErrNoSession
+		return who, ErrNoSession
 	}
-	return p, err
-}
-
-// Others returns everybody but one person, as long as they can still come in with some device.
-func (s *Store) Others(account string) ([]Person, error) {
-	rows, err := s.db.Query(`SELECT id, name FROM accounts a WHERE id != ?
-		AND EXISTS (SELECT 1 FROM devices WHERE account_id = a.id AND revoked_at IS NULL)
-		ORDER BY created_at, id`, account)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	people := []Person{}
-	for rows.Next() {
-		var p Person
-		if err := rows.Scan(&p.ID, &p.Name); err != nil {
-			return nil, err
-		}
-		people = append(people, p)
-	}
-	return people, rows.Err()
+	return who, err
 }
 
 // EachDevice calls show for every device that ever joined, person by person.
