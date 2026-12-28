@@ -21,12 +21,15 @@ export interface Invitation {
   device: boolean;
 }
 
+/** After so many milliseconds without an answer something is wrong, and asking again is better than waiting. */
+export const patience = 15_000;
+
 export type Visit = Home | "outside" | "signed-out" | "unreachable";
 
 /** What this browser may see. "outside": nobody was ever signed in here. "signed-out": that ended. */
 export async function visit(): Promise<Visit> {
   try {
-    const response = await fetch("/api/home");
+    const response = await fetch("/api/home", { signal: AbortSignal.timeout(patience) });
     if (response.ok) return await response.json();
     if (response.status === 401) return "outside";
     if (response.status === 410) return "signed-out";

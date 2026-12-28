@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/killabayte/neoEpyks/internal/store"
@@ -37,7 +38,8 @@ func (p people) send(w http.ResponseWriter, r *http.Request, me store.Session) {
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		return
 	}
-	event, err := p.store.Send(r.PathValue("room"), me, m)
+	event, concerns, err := p.store.Send(r.PathValue("room"), me, m)
+	p.hub.tell(func(account string) bool { return slices.Contains(concerns, account) })
 	answer(w, event, err)
 }
 
@@ -59,7 +61,11 @@ func (p people) see(w http.ResponseWriter, r *http.Request, me store.Session) {
 	if !read(w, r, &body) {
 		return
 	}
-	answer(w, struct{}{}, p.store.See(r.PathValue("room"), me.ID, body.Seq))
+	further, err := p.store.See(r.PathValue("room"), me.ID, body.Seq)
+	if further {
+		p.hub.tell(func(account string) bool { return account == me.ID })
+	}
+	answer(w, struct{}{}, err)
 }
 
 // read takes the JSON of a request. A payload can grow up to six times when it is escaped.

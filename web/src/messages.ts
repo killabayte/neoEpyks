@@ -1,4 +1,4 @@
-import { random, type Contact } from "./household";
+import { patience, random, type Contact } from "./household";
 
 /** A message in its place in the conversation. */
 export interface Event {
@@ -20,7 +20,7 @@ export async function ask<T>(device: string, path: string, body?: unknown): Prom
   try {
     const post = body === undefined ? {} : { method: "POST", body: JSON.stringify(body) };
     // Everything can be repeated, so a request that hangs must not hold up the next one.
-    const response = await fetch(path, { headers: { device }, signal: AbortSignal.timeout(15_000), ...post });
+    const response = await fetch(path, { headers: { device }, signal: AbortSignal.timeout(patience), ...post });
     if (response.ok) return await response.json();
     if ([401, 410].includes(response.status)) return "signed-out";
     if (response.status < 500 && ![408, 425, 429].includes(response.status)) return "refused";
@@ -120,8 +120,12 @@ export class Outbox {
     let news = false;
     for (;;) {
       const message = this.stored().find(({ state, device }) => state === "pending" && device === this.device);
-      if (!message) break;
+      if (!message) {
+        this.stuck = false;
+        break;
+      }
       const answer = await this.send(message);
+      if (answer === "unreachable" && !localStorage.getItem(prefix + message.id)) continue; // the history had it already
       this.stuck = answer === "unreachable";
       if (answer === "unreachable") {
         this.timer = window.setTimeout(() => this.flush(), 5000);

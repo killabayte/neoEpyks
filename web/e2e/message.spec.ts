@@ -1,27 +1,8 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
-import { button, enter, everybodyLeaves, invite, listed, look, neod } from "./people";
+import { expect, test, type Page } from "@playwright/test";
+import { button, contact, couple, everybodyLeaves, field, invite, line, listed, look, messages, neod, write } from "./people";
 import { db } from "../playwright.config";
 
 test.afterEach(everybodyLeaves);
-
-const contact = (page: Page, name: string) => page.getByRole("listitem").getByRole("button", { name });
-const field = (page: Page) => page.getByRole("textbox", { name: "Message" });
-/** The days and the messages, an incoming one begins with the letter of the portrait. */
-const messages = (page: Page) => page.getByRole("region", { name: "Messages" }).getByRole("listitem");
-
-/** Two people who see each other. Names are unique, because all tests share one household. */
-async function couple(browser: Browser, one: string, two: string): Promise<[Page, Page]> {
-  const first = await enter(browser, invite(), one);
-  const second = await enter(browser, invite(), two);
-  await look(first);
-  await contact(first, two).click();
-  return [first, second];
-}
-
-async function write(page: Page, text: string): Promise<void> {
-  await field(page).fill(text);
-  await field(page).press("Enter");
-}
 
 test("a message waits for somebody who is offline and arrives once", async ({ browser }) => {
   const [one, two] = await couple(browser, "Vera", "Boris");
@@ -36,19 +17,20 @@ test("a message waits for somebody who is offline and arrives once", async ({ br
   await expect(messages(one)).toHaveText(["Today", /^First/]);
   await expect(one.locator(".pending")).toHaveCount(0);
 
-  // The server keeps the next message, but the answer is lost, twice. Then Vera reloads the page.
+  // The server keeps the next message, but no answer comes back, twice. Then Vera reloads the page.
   let lost = 0;
-  await one.route("**/events", async (route) => {
-    if (route.request().method() !== "POST") return route.continue();
-    await route.fetch();
-    lost++;
+  await one.route("**/events*", async (route) => {
+    if (route.request().method() === "POST") {
+      await route.fetch();
+      lost++;
+    }
     await route.abort();
   });
   await write(one, "Hello\n<b>Peter</b>");
   await expect(messages(one).getByText("Not sent yet")).toBeVisible();
   await look(one);
   await expect.poll(() => lost).toBeGreaterThan(1);
-  await one.unroute("**/events");
+  await one.unrouteAll({ behavior: "wait" });
   await one.reload();
   await write(one, "How are you?");
   await expect(one.locator(".pending")).toHaveCount(0);
@@ -136,32 +118,35 @@ test("the count is cleared later if that fails at first, and Forward opens what 
 test("a new sign-in in the same browser doubles nothing and shows nothing of somebody else", async ({ browser }) => {
   const [one, two] = await couple(browser, "Alla", "Timur");
   const [, account, device] = listed(db, "Alla");
-  // The message arrives, the answer does not.
+  // The message arrives, the answer does not, and she cannot see it in the history either.
+  let sent = 0;
   await one.route("**/events", async (route) => {
-    if (route.request().method() === "POST") await route.fetch();
+    if (route.request().method() === "POST") {
+      if (sent++) return route.continue();
+      await route.fetch();
+    }
     await route.abort();
   });
-  await write(one, "Hello");
-  await expect(messages(one).getByText("Not sent yet")).toBeVisible();
   // The page tries again. Between its two requests she signs in anew in a second tab.
-  let half = false;
+  let attempts = 0;
   let goOn = () => {};
   const signedIn = new Promise<void>((resolve) => (goOn = resolve));
   await one.route("**/api/direct", async (route) => {
     const response = await route.fetch();
-    half = true;
-    await signedIn;
+    if (++attempts > 1) await signedIn;
     await route.fulfill({ response });
   });
-  await one.unroute("**/events");
+  await write(one, "Hello");
+  await expect(messages(one).getByText("Not sent yet")).toBeVisible();
   await look(one);
-  await expect.poll(() => half).toBe(true);
+  await expect.poll(() => attempts).toBe(2);
   neod("revoke", "-db", db, device!);
   const tab = await one.context().newPage();
   await tab.goto(invite("-account", account!));
   await button(tab, "Continue on this device").click();
   await expect(contact(tab, "Timur")).toBeVisible();
   const second = one.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/events"));
+  await one.unroute("**/events");
   goOn();
   expect((await second).status()).toBe(410);
   await expect(messages(one)).toHaveText(["Today", /^Hello\d\d:\d\d$/]);
@@ -202,20 +187,22 @@ const chatter = (page: Page, from: number, to: number) => page.evaluate(async ([
 
 test("an answer that comes late does not move an old message to the end", async ({ browser }) => {
   const [one, two] = await couple(browser, "Dina", "Pavel");
+  let reads = false;
   await one.route("**/events", async (route) => {
-    if (route.request().method() !== "POST") return route.continue();
-    await route.fetch();
+    if (route.request().method() === "POST") await route.fetch();
+    else if (reads) return route.continue();
     await route.abort();
   });
   await write(one, "Message 1");
   await expect(messages(one).getByText("Not sent yet")).toBeVisible();
   await one.goBack();
   await chatter(two, 2, 105);
-  await one.reload();
+  reads = true;
+  (await line(one)).mute(); // so that she learns nothing by herself below
   await contact(one, "Pavel").click();
   await expect(messages(one)).toHaveCount(103); // the button, the day, 100 and the one that waits
   await expect(messages(one).last()).toHaveText(/^Message 1\d\d:\d\d/);
-  await one.unroute("**/events");
+  await one.unrouteAll({ behavior: "wait" });
   await look(one);
   await expect(messages(one).last()).toContainText("Message 105");
   await expect(messages(one)).toHaveCount(102); // with the day and the button

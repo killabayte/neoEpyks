@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -43,7 +44,10 @@ func TestAMessageWaitsForSomebodyWhoIsOffline(t *testing.T) {
 	if again := direct(t, s, peter, anna); again != room {
 		t.Fatalf("two conversations: %s, %s", room, again)
 	}
-	sent, err := s.Send(room, anna, text(1, "Hello"))
+	sent, concerns, err := s.Send(room, anna, text(1, "Hello"))
+	if len(concerns) != 2 || !slices.Contains(concerns, anna.ID) || !slices.Contains(concerns, peter.ID) {
+		t.Errorf("a message concerns %v", concerns)
+	}
 	if err != nil || sent.Seq != 1 {
 		t.Fatalf("Send = %+v, %v", sent, err)
 	}
@@ -54,7 +58,7 @@ func TestAMessageWaitsForSomebodyWhoIsOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if again, err := s.Send(room, anna, text(1, "Hello")); err != nil || again != sent {
+	if again, concerns, err := s.Send(room, anna, text(1, "Hello")); err != nil || again != sent || len(concerns) > 0 {
 		t.Errorf("repeated message: %+v, %v, want %+v", again, err, sent)
 	}
 	if events, err := s.Events(room, peter.ID, -1); err != nil || !reflect.DeepEqual(events, []Event{sent}) {
@@ -66,21 +70,21 @@ func TestOneMessageIDHasOneMeaning(t *testing.T) {
 	s, _ := household(t)
 	anna, peter, maria := joined(t, s, "Anna", ""), joined(t, s, "Peter", ""), joined(t, s, "Maria", "")
 	room, elsewhere := direct(t, s, anna, peter), direct(t, s, anna, maria)
-	if _, err := s.Send(room, anna, text(1, "Hello")); err != nil {
+	if _, _, err := s.Send(room, anna, text(1, "Hello")); err != nil {
 		t.Fatal(err)
 	}
 	newer := text(1, "Hello")
 	newer.Version = 2
-	for what, send := range map[string]func() (Event, error){
-		"text":    func() (Event, error) { return s.Send(room, anna, text(1, "Goodbye")) },
-		"version": func() (Event, error) { return s.Send(room, anna, newer) },
-		"room":    func() (Event, error) { return s.Send(elsewhere, anna, text(1, "Hello")) },
+	for what, send := range map[string]func() (Event, []string, error){
+		"text":    func() (Event, []string, error) { return s.Send(room, anna, text(1, "Goodbye")) },
+		"version": func() (Event, []string, error) { return s.Send(room, anna, newer) },
+		"room":    func() (Event, []string, error) { return s.Send(elsewhere, anna, text(1, "Hello")) },
 	} {
-		if _, err := send(); !errors.Is(err, ErrConflict) {
+		if _, _, err := send(); !errors.Is(err, ErrConflict) {
 			t.Errorf("another %s under the same ID: %v", what, err)
 		}
 	}
-	if e, err := s.Send(room, peter, text(1, "Hi")); err != nil || e.Seq != 2 {
+	if e, _, err := s.Send(room, peter, text(1, "Hi")); err != nil || e.Seq != 2 {
 		t.Errorf("the same ID from another device: %+v, %v", e, err)
 	}
 }
@@ -89,16 +93,16 @@ func TestAThirdPersonStaysOutside(t *testing.T) {
 	s, _ := household(t)
 	anna, peter, eve := joined(t, s, "Anna", ""), joined(t, s, "Peter", ""), joined(t, s, "Eve", "")
 	room := direct(t, s, anna, peter)
-	if _, err := s.Send(room, anna, text(1, "Hello")); err != nil {
+	if _, _, err := s.Send(room, anna, text(1, "Hello")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Events(room, eve.ID, -1); !errors.Is(err, ErrNoRoom) {
 		t.Errorf("Eve reads: %v", err)
 	}
-	if _, err := s.Send(room, eve, text(2, "Hello")); !errors.Is(err, ErrNoRoom) {
+	if _, _, err := s.Send(room, eve, text(2, "Hello")); !errors.Is(err, ErrNoRoom) {
 		t.Errorf("Eve writes: %v", err)
 	}
-	if err := s.See(room, eve.ID, 1); !errors.Is(err, ErrNoRoom) {
+	if _, err := s.See(room, eve.ID, 1); !errors.Is(err, ErrNoRoom) {
 		t.Errorf("Eve marks: %v", err)
 	}
 	for _, c := range contacts(t, s, eve) {
@@ -128,7 +132,7 @@ func TestTheOrderHasNoGaps(t *testing.T) {
 	for store, who := range map[*Store]Session{s: anna, other: peter} {
 		both.Go(func() {
 			for i := range each {
-				if _, err := store.Send(room, who, text(i, "Hello")); err != nil {
+				if _, _, err := store.Send(room, who, text(i, "Hello")); err != nil {
 					t.Error(err)
 				}
 			}
@@ -189,7 +193,7 @@ func TestContacts(t *testing.T) {
 		return strings.Join(list, ", ")
 	}
 	send := func(from Session, id int) {
-		if _, err := s.Send(room, from, text(id, "Hello")); err != nil {
+		if _, _, err := s.Send(room, from, text(id, "Hello")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -204,13 +208,18 @@ func TestContacts(t *testing.T) {
 	if got := show(anna); !strings.HasPrefix(got, "Maria 2") {
 		t.Errorf("Anna sees %q", got)
 	}
-	if err := errors.Join(s.See(room, anna.ID, 3), s.See(room, anna.ID, 1)); err != nil {
-		t.Fatal(err)
+	for _, step := range []struct {
+		seq     int64
+		further bool
+	}{{3, true}, {3, false}, {1, false}} {
+		if further, err := s.See(room, anna.ID, step.seq); err != nil || further != step.further {
+			t.Errorf("See(%d) = %v, %v", step.seq, further, err)
+		}
 	}
 	if got := show(phone); !strings.HasPrefix(got, "Maria 0") {
 		t.Errorf("read on one device, the other shows %q", got)
 	}
-	if err := s.See(room, anna.ID, 5); !errors.Is(err, ErrNoRoom) {
+	if _, err := s.See(room, anna.ID, 5); !errors.Is(err, ErrNoRoom) {
 		t.Errorf("a message from the future was seen: %v", err)
 	}
 	if got := show(maria); !strings.HasPrefix(got, "Anna 2") {
@@ -247,7 +256,7 @@ func TestAnOlderFileIsBroughtUpToDate(t *testing.T) {
 	if who, err := s.Who("Anna"); err != nil || who != anna {
 		t.Errorf("Anna is %+v, %v", who, err)
 	}
-	if _, err := s.Send(direct(t, s, anna, peter), anna, text(1, "Hello")); err != nil {
+	if _, _, err := s.Send(direct(t, s, anna, peter), anna, text(1, "Hello")); err != nil {
 		t.Error(err)
 	}
 }

@@ -20,9 +20,10 @@ const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; 
 func New(client fs.FS, household *store.Store, livekit *url.URL) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(client))
-	people := people{household}
+	people := people{household, &hub{pages: map[chan struct{}]string{}}}
 	mux.HandleFunc("POST /api/join", people.join)
 	mux.HandleFunc("GET /api/home", people.signedIn(people.home))
+	mux.HandleFunc("GET /api/ws", people.asDevice(people.live))
 	mux.HandleFunc("POST /api/direct", people.asDevice(people.direct))
 	mux.HandleFunc("GET /api/rooms/{room}/events", people.asDevice(people.events))
 	mux.HandleFunc("POST /api/rooms/{room}/events", people.asDevice(people.send))

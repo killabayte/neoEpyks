@@ -8,11 +8,12 @@ import { language, t } from "./texts";
 const page = 100; // as the server
 
 /** The conversation with one person. */
-export function Thread({ home, person, outbox, refresh }: {
+export function Thread({ home, person, outbox, refresh, missed }: {
   home: Home;
   person: Contact;
   outbox: Outbox;
   refresh: () => Promise<void>;
+  missed: { current: boolean };
 }) {
   const { room } = person;
   const { device, me } = home;
@@ -33,6 +34,7 @@ export function Thread({ home, person, outbox, refresh }: {
   const request = async <T,>(path: string, body?: unknown) => {
     const answer = await ask<T>(device, `/api/rooms/${room}/${path}`, body);
     if (answer === "signed-out") void refresh();
+    if (answer === "unreachable") missed.current = true;
     return answer;
   };
   // One request after another, each begins where the one before ended.
