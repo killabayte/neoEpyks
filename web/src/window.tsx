@@ -3,7 +3,9 @@ import type { TargetedSubmitEvent } from "preact";
 import { accept, visit, type Home, type Invitation, type Visit } from "./household";
 import { listen, onReturn } from "./live";
 import { Outbox } from "./messages";
-import { Icon, Privacy, ProblemPage, initials } from "./screens";
+import { Phone } from "./phone";
+import { ring } from "./ring";
+import { Answer, HangUp, Icon, Privacy, ProblemPage, Ringing, Screen, initials } from "./screens";
 import { other, speak, t } from "./texts";
 import { Portrait, Thread } from "./thread";
 
@@ -100,17 +102,34 @@ function Window({ home, refresh, missed }: {
   const [, redraw] = useState(0);
   const [outbox] = useState(() => new Outbox(me.id, home.device, () => redraw((n) => n + 1), refresh));
   useEffect(() => void outbox.flush(), [home]);
-  useEffect(() => () => outbox.stop(), []);
+  const [phone] = useState(() => new Phone(home.device, () => redraw((n) => n + 1), refresh));
+  useEffect(() => phone.follow(home), [home]);
+  useEffect(() => () => {
+    outbox.stop();
+    phone.stop();
+  }, []);
   useEffect(() => listen(home.device, (word) => {
     if (word === "changed" || missed.current) void refresh();
   }, refresh), []);
 
+  const { held, problem } = phone;
+  const other = phone.other(home);
+  const nameOf = (id: string) => people.find((person) => person.id === id)?.name ?? "";
+  const caller = other?.incoming && !other.answered ? nameOf(other.person) : undefined;
+  const calling = held?.call.view.phase === "calling";
+  useEffect(() => {
+    if (caller !== undefined) return ring("incoming");
+    if (calling) return ring("outgoing");
+    return;
+  }, [caller, calling]);
+
   // What is read at once never gets there.
   const unread = people.reduce((sum, person) => sum + person.unread, 0);
+  const title = caller !== undefined ? t.callingYou(caller) : unread ? `(${unread}) neoEpyks` : "neoEpyks";
   useEffect(() => {
-    const timer = setTimeout(() => (document.title = unread ? `(${unread}) neoEpyks` : "neoEpyks"), unread ? 1000 : 0);
+    const timer = setTimeout(() => (document.title = title), caller === undefined && unread ? 1000 : 0);
     return () => clearTimeout(timer);
-  }, [unread]);
+  }, [title]);
   useEffect(() => () => void (document.title = "neoEpyks"), []);
 
   // The browser's own Back leads from a conversation to the contacts, and a reload stays in it.
@@ -131,14 +150,46 @@ function Window({ home, refresh, missed }: {
     void refresh();
   };
 
+  // A call fills the window and leads to the conversation, where its line stands afterwards.
+  if (held) return <Screen call={held.call} name={nameOf(held.person)} me={me.name} hangUp={() => phone.hangUp()} />;
+  if (other && caller !== undefined) {
+    return (
+      <Ringing name={caller} me={me.name} status={t.incoming}>
+        <Answer act={() => {
+          choose(other.person);
+          void phone.answer(other);
+        }} />
+        <HangUp label={t.decline} act={() => phone.end(other.id)} />
+      </Ringing>
+    );
+  }
+  if (problem) {
+    return (
+      <ProblemPage problem={problem.problem} back={() => {
+        phone.read();
+        if (person?.id !== problem.person) choose(problem.person);
+      }} />
+    );
+  }
   return (
     <main class={person ? "messenger selected" : "messenger"}>
       {!person && <OtherLanguage />}
+      {other && (
+        <header class="ongoing actions">
+          <p role="status">{t.inCall(nameOf(other.person))}</p>
+          <Answer label={t.returnToCall} act={() => {
+            choose(other.person);
+            void phone.take(other);
+          }} />
+          <HangUp act={() => phone.end(other.id)} />
+        </header>
+      )}
       <aside class="contacts" aria-label={t.contacts}>
         <header class="profile">
           <span class="portrait" aria-hidden="true">{initials(me.name)}</span>
           <bdi>{me.name}</bdi>
         </header>
+        <p class="hint"><Icon name="info" />{t.ringsWhileOpen}</p>
         <h2>{t.contacts}</h2>
         {people.length === 0 && <p class="contact">{t.nobodyElse}</p>}
         <ul role="list">
@@ -155,7 +206,10 @@ function Window({ home, refresh, missed }: {
           ))}
         </ul>
       </aside>
-      {person ? <Thread key={person.id} home={home} person={person} outbox={outbox} refresh={refresh} missed={missed} /> : (
+      {person ? (
+        <Thread key={person.id} home={home} person={person} outbox={outbox} refresh={refresh} missed={missed}
+          call={() => phone.dial(person.id)} />
+      ) : (
         <section class="empty">
           <h1>{t.welcome(me.name)}</h1>
           <p>{t.signedIn}</p>

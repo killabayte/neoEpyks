@@ -41,6 +41,16 @@ export function textOf({ version, payload }: { version: number; payload: string 
   return undefined;
 }
 
+/** A call, as the server wrote it down. */
+export interface PastCall {
+  call: "ended" | "declined" | "cancelled" | "missed" | "busy";
+  seconds?: number;
+}
+
+export function callOf({ version, payload }: { version: number; payload: string }): PastCall | undefined {
+  return version === 2 ? JSON.parse(payload) : undefined;
+}
+
 export interface Pending {
   id: string;
   /** Account of the other person. */

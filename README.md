@@ -2,11 +2,11 @@
 
 An open-source family messenger in the spirit of the old Skype, on your own server: messages, calls and screen sharing for a small circle of people, with no phone number and no vendor account.
 
-**Status: the first steps of the [MVP](docs/MVP.md).** People join through an invitation link, see each other in their contacts and leave each other messages. Two browsers on one computer can hold a voice call and read a document together that one of them shows. Messages that appear by themselves and calls from the contacts are the next [issues](https://github.com/killabayte/neoEpyks/milestone/1). It is not ready for family use.
+**Status: the first steps of the [MVP](docs/MVP.md).** On one computer everything works together: people join through an invitation link, write to each other, call each other and read a document that one of them shows. It is not ready for family use: the next [issues](https://github.com/killabayte/neoEpyks/milestone/1) bring it to a server on the internet and through broken connections.
 
 > This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.
 
-## Try a call on your computer
+## Try it on your computer
 
 You need Go 1.27 and Node.js 24 (`nvm install` reads the version from `.nvmrc`). Tested on macOS.
 
@@ -14,23 +14,15 @@ You need Go 1.27 and Node.js 24 (`nvm install` reads the version from `.nvmrc`).
 make dev
 ```
 
-The first run builds the web client, `neod` and a pinned [LiveKit](https://github.com/livekit/livekit) server into this folder. Then it prints two links. Open each one in its own browser or browser profile and press **Join the call**. Use headphones, or the two pages will hear each other.
+The first run builds the web client, `neod` and a pinned [LiveKit](https://github.com/livekit/livekit) server into this folder. Then press Enter twice for two invitations and open each one in its own browser or browser profile. Everybody enters a name, chooses the other person in the contacts and writes or calls. Use headphones, or the two pages will hear each other.
 
-**Show my screen** opens the browser's own picker: choose the window with the document. On macOS the system may first ask you to allow the browser to record the screen. A browser without screen capture, today for example Chrome on Android, can only watch ([browser support](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia#browser_compatibility)).
-
-The reader can enlarge the document with the buttons, with two fingers or with Ctrl and the wheel, move it with a finger, the mouse or the scroll bars, and fill the whole screen where the browser supports it.
-
-Everything listens on this computer only, and these links work for 15 minutes. This local trial has no HTTPS: the page, the links' access grants and the call signalling travel unencrypted inside your computer, only the sound and the shared screen themselves are encrypted. HTTPS comes with the first real server ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)).
+Everything listens on this computer only. This local trial has no HTTPS: the pages, the messages and the call signalling travel unencrypted inside your computer, only the sound and the shared screen themselves are encrypted. HTTPS comes with the first real server ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)).
 
 ## Invite people
 
-While `make dev` runs, use a second terminal in this folder:
+An invitation is a link that lets one browser in, once, within seven days. The person enters a name and is in. That browser stays signed in after a reload and after a restart of the server, and the same link goes on opening it. In a browser where nobody is signed in, a used link is refused when somebody tries to accept it.
 
-```sh
-.bin/neod invite -language en
-```
-
-It prints a link that lets one browser in, once, within seven days. The person enters a name and is in. That browser stays signed in after a reload and after a restart of the server, and the same link goes on opening it. In a browser where nobody is signed in, a used link is refused when somebody tries to accept it.
+While `make dev` runs, these commands work in a second terminal in this folder, as `.bin/neod`:
 
 | Command | What it does |
 | --- | --- |
@@ -45,14 +37,24 @@ The people and their messages are kept in `neoepyks.db`, which `make dev` create
 
 Choose somebody in the contacts and write. They need not be there: the message waits on the server, and the contacts show how many are unread. Without a connection it waits in your browser and is sent later, once, also after a reload.
 
-New messages appear by themselves, and the title of the tab counts them. There is no sound and no notification yet. Calls from the contacts are [issue 9](https://github.com/killabayte/neoEpyks/issues/9).
+New messages appear by themselves, and the title of the tab counts them. They make no sound.
+
+## Call somebody
+
+The green button in a conversation calls. It rings for 30 seconds on every page that the other person has open, and the first one that answers has the call. A call ends for both when one hangs up, and what became of it stands in the conversation: how long it was, declined, busy or missed.
+
+Calls ring only while the page is open, and a browser may keep a page silent until somebody has clicked in it once. A restart of the server ends all calls.
+
+**Show my screen** opens the browser's own picker: choose the window with the document. On macOS the system may first ask you to allow the browser to record the screen. A browser without screen capture, today for example Chrome on Android, can only watch ([browser support](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia#browser_compatibility)).
+
+The reader can enlarge the document with the buttons, with two fingers or with Ctrl and the wheel, move it with a finger, the mouse or the scroll bars, and fill the whole screen where the browser supports it.
 
 ## Development
 
 | Command | What it does |
 | --- | --- |
 | `make test` | Type-checks and builds the client, then vets and tests the server |
-| `make e2e` | Real Chrome profiles accept invitations, leave messages, hold a call and read a shared document through a real server and LiveKit |
+| `make e2e` | Real Chrome profiles accept invitations, leave messages, call each other and read a shared document through a real server and LiveKit |
 
 - [docs/MVP.md](docs/MVP.md): what the MVP is and what it leaves out
 - [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md): the long-term design

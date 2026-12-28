@@ -1,4 +1,4 @@
-/* What the drawings for issues 8 and 9 add to style.css */
+/* What the drawings have and style.css does not */
 .call-chat {
   height: 100vh;
   height: 100dvh;
@@ -32,18 +32,6 @@
 .peer p { margin-top: .2rem; }
 .peer .presence { margin-right: .25rem; width: 14px; height: 14px; }
 .peer button { margin-left: auto; }
-
-.event .icon { margin: 9px auto 0; color: #00aff0; }
-.missed, .missed .icon { color: #b31b30; }
-
-button.answer .icon { background: #008e36; border-color: transparent; }
-@media (hover: hover) {
-  .round.answer:hover .icon { background: #00732b; }
-}
-
-@container (max-width: 560px) {
-  .history .event { grid-template-columns: 28px minmax(0, 1fr) 54px; }
-}
 
 @media (max-width: 740px), (orientation: landscape) and (max-height: 490px) {
   .call-chat { grid-template-columns: minmax(0, 1fr); }

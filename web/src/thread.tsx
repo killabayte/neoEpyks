@@ -1,19 +1,20 @@
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Contact, Home, Person } from "./household";
-import { ask, isSame, textOf, type Event, type Outbox, type Pending } from "./messages";
-import { Icon, initials } from "./screens";
+import { ask, callOf, isSame, textOf, type Event, type Outbox, type Pending } from "./messages";
+import { Answer, Icon, initials } from "./screens";
 import { language, t } from "./texts";
 
 const page = 100; // as the server
 
 /** The conversation with one person. */
-export function Thread({ home, person, outbox, refresh, missed }: {
+export function Thread({ home, person, outbox, refresh, missed, call }: {
   home: Home;
   person: Contact;
   outbox: Outbox;
   refresh: () => Promise<void>;
   missed: { current: boolean };
+  call: () => void;
 }) {
   const { room } = person;
   const { device, me } = home;
@@ -88,6 +89,7 @@ export function Thread({ home, person, outbox, refresh, missed }: {
         <button class="round back" aria-label={t.back} title={t.back} onClick={() => history.back()}><Icon name="back" /></button>
         <Portrait person={person} />
         <h1><bdi>{person.name}</bdi></h1>
+        {!home.call && <Answer label={t.call} act={call} />}
       </header>
       <div class="history" tabIndex={0} role="region" aria-label={t.history} ref={list} onScroll={see}>
         <ol role="list">
@@ -96,7 +98,8 @@ export function Thread({ home, person, outbox, refresh, missed }: {
           {events.map((event) => (
             <Fragment key={event.seq}>
               {separator(event.at)}
-              <Bubble message={event} person={event.from === me.id ? undefined : person} />
+              {callOf(event) ? <CallLine event={event} mine={event.from === me.id} />
+                : <Bubble message={event} person={event.from === me.id ? undefined : person} />}
             </Fragment>
           ))}
           {own.map((message) => (
@@ -117,6 +120,26 @@ export function Thread({ home, person, outbox, refresh, missed }: {
         list.current!.scrollTop = 0;
       }} />
     </section>
+  );
+}
+
+/** What became of a call. mine: this person was the caller. */
+function CallLine({ event, mine }: { event: Event; mine: boolean }) {
+  const { call, seconds = 0 } = callOf(event)!;
+  const missed = !mine && call !== "ended" && call !== "declined";
+  const text = missed ? t.missedCall : {
+    ended: t.callLasted(Math.floor(seconds / 60), seconds % 60),
+    declined: t.declined,
+    cancelled: t.youCancelled,
+    missed: t.noAnswer,
+    busy: t.busy,
+  }[call];
+  return (
+    <li class={missed ? "event missed" : "event"} data-seq={event.seq}>
+      <Icon name={missed ? "missed" : call === "ended" ? "phone" : "hangUp"} />
+      <p>{text}</p>
+      <time dateTime={new Date(event.at).toISOString()}>{clock.format(event.at)}</time>
+    </li>
   );
 }
 

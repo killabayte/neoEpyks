@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs LiveKit and neod on this computer and prints two links to one test call.
+# Runs LiveKit and neod on this computer and prints invitations on demand.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -20,8 +20,7 @@ until curl -fs -o /dev/null http://127.0.0.1:7880 && curl -fs -o /dev/null http:
 done
 echo
 echo "A trial on this computer only, without HTTPS."
-echo "Open each link in its own browser or browser profile within 15 minutes. Use headphones."
-.bin/neod test-links
+echo "The people who joined before are at http://localhost:8080. Use headphones."
 echo
-echo "Press Enter for two new links, Ctrl+C to stop."
-while read -r _; do .bin/neod test-links; done
+echo "Press Enter for a new invitation, Ctrl+C to stop. Open each one in its own browser or browser profile."
+while read -r _; do .bin/neod invite; done

@@ -98,6 +98,16 @@ func (s *Store) Direct(account, other string) (string, error) {
 // Send appends a message to a conversation. When it returns without an error, the message is on the disk. The same
 // message again returns the first event and appends nothing. concerns are the accounts for which there is news now.
 func (s *Store) Send(room string, from Session, m Message) (e Event, concerns []string, err error) {
+	return s.append(room, from, m, true)
+}
+
+// Record appends what became of a call. Unless it is news, nobody has to look at it.
+func (s *Store) Record(room string, caller Session, line Message, news bool) error {
+	_, _, err := s.append(room, caller, line, news)
+	return err
+}
+
+func (s *Store) append(room string, from Session, m Message, news bool) (e Event, concerns []string, err error) {
 	e = Event{Message: m, From: from.ID}
 	var members string
 	err = s.write(func(tx *sql.Tx) error {
@@ -122,6 +132,13 @@ func (s *Store) Send(room string, from Session, m Message) (e Event, concerns []
 			SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, ?6 FROM events WHERE room_id = ?1 RETURNING seq`,
 			room, from.Device, m.ID, m.Version, m.Payload, e.At).Scan(&e.Seq); err != nil {
 			return err
+		}
+		if !news { // whoever read everything before it, read this too
+			if _, err := tx.Exec(`UPDATE members SET seen_seq = ?2 WHERE room_id = ?1 AND NOT EXISTS (
+				SELECT 1 FROM events e JOIN devices d ON d.id = e.sender_device_id WHERE e.room_id = ?1
+				AND e.seq > members.seen_seq AND e.seq < ?2 AND d.account_id != members.account_id)`, room, e.Seq); err != nil {
+				return err
+			}
 		}
 		return tx.QueryRow("SELECT group_concat(account_id, ' ') FROM members WHERE room_id = ?", room).Scan(&members)
 	})

@@ -69,6 +69,7 @@ button {
 }
 
 button.leave .icon { background: #eb1526; border-color: transparent; padding: calc(var(--disc) * .2 - 2px); }
+button.answer .icon { background: #008e36; border-color: transparent; }
 button[aria-pressed="true"] .icon, button.stop .icon { background: white; border-color: transparent; color: #005e80; }
 button[aria-disabled="true"] { cursor: default; }
 button[aria-disabled="true"] .icon { background: #284356; border-color: transparent; color: #aec4d1; }
@@ -82,6 +83,7 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
   }
   .round:is([aria-pressed="true"], .stop):hover .icon { border-color: #00aff0; }
   .round.leave:hover .icon { background: #b90b22; }
+  .round.answer:hover .icon { background: #00732b; }
 }
 .entry button:active { background: #00658a; }
 
@@ -279,6 +281,18 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 }
 .empty h1 { font-size: 1.7rem; color: #48606d; }
 
+/* A call that another window of this browser holds, above everything. */
+.messenger:has(> .ongoing) { grid-template-rows: auto minmax(0, 1fr); }
+.messenger .language { grid-row: -2 / -1; }
+.ongoing {
+  grid-column: 1 / -1;
+  padding: 6px 12px;
+  background: #e4f7fc;
+  border-bottom: 1px solid #bcdbe6;
+}
+
+.contacts > .hint { margin: 1rem 18px 0; }
+
 /* On blue above the page or the list, on white beside it. */
 .language {
   position: absolute;
@@ -319,6 +333,16 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 .peer .portrait { font-size: 1.5rem; }
 .peer h1 { font-size: 1.65rem; }
 .peer .back { display: none; }
+.peer .answer { margin-left: auto; --disc: 48px; }
+
+.peer h1, .direct h1, .direct .name, .ongoing p, .profile > bdi {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.direct h1 { -webkit-line-clamp: 1; }
 
 .history, .composer {
   --side: max(5cqw, (100cqw - 56rem) / 2);
@@ -371,6 +395,9 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 
 .pending p { opacity: .65; }
 .refused p { background: #fbe4e6; }
+.event .icon { margin: 9px auto 0; color: #00aff0; }
+.missed, .missed .icon { color: #b31b30; }
+
 .history small {
   grid-column: 2;
   display: flex;
@@ -414,12 +441,14 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
   border-radius: 0;
   background: white;
 }
+.messenger:has(> .ongoing) .composer textarea { max-height: min(9.5rem, 25dvh); }
 .composer textarea::placeholder { color: #486b7b; opacity: 1; }
 .composer textarea:focus { background: #e4f7fc; }
 
 @container (max-width: 560px) {
   .history, .composer { --side: 12px; }
   .history li { grid-template-columns: 0 minmax(0, 1fr) 54px; }
+  .history .event { grid-template-columns: 28px minmax(0, 1fr) 54px; }
   .history .portrait { display: none; }
   .history p { padding-inline: 10px; }
   .history li + li { margin-top: .85rem; }
@@ -586,13 +615,18 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .call-info h1, .people .name, .waiting p { font-size: 1.05rem; }
   .call-info time { margin-top: 0; }
   .ringing .stage { flex-direction: row; }
-  .ringing .people, .waiting { width: 43%; }
+  .ringing .people, .waiting { flex: 0 1 43%; min-width: 0; }
   .ringing .dots { flex-direction: row; gap: 4px; }
   .ringing .avatar, .ringing .stage:has(.muted) .avatar { --size: clamp(54px, min(25cqw, 60cqh), 128px); }
+  .direct .people .avatar { --size: clamp(54px, min(25cqw, 58cqh), 128px); }
   .people li, .waiting { gap: .35rem; }
   .people .muted, .notice { font-size: .88rem; }
   .call .presenting { padding-block: 4px; font-size: 1rem; }
   .call .actions { padding-block: .35rem; }
+}
+
+@media (height > 530px) {
+  .direct .avatar { --size: clamp(48px, min(44cqw, 50cqh - 112px), 166px); }
 }
 
 /* Shared screen. The frame owns the entire middle row, even when enlarged. */

@@ -44,6 +44,7 @@ export default defineConfig({
     {
       command: `rm -rf ../.bin/e2e && mkdir ../.bin/e2e && ` +
         `exec ../.bin/neod serve -db ${db} -listen 127.0.0.1:18080 -livekit http://127.0.0.1:17880`,
+      env: keys,
       url: site,
     },
   ],

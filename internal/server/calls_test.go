@@ -1,0 +1,436 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/killabayte/neoEpyks/internal/media"
+	"github.com/killabayte/neoEpyks/internal/store"
+)
+
+// household is a server with people who have one page open each. Names are two hexadecimal digits.
+type household struct {
+	t     *testing.T
+	url   string
+	store *store.Store
+	who   map[string]store.Session
+}
+
+func newHousehold(t *testing.T, names ...string) *household {
+	t.Helper()
+	people, err := store.Create(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { people.Close() })
+	target, _ := url.Parse("http://127.0.0.1:1")
+	neod := httptest.NewServer(New(fstest.MapFS{}, people, target, media.Keys{Key: "key", Secret: "secret"}))
+	t.Cleanup(neod.Close)
+	h := &household{t, neod.URL, people, map[string]store.Session{}}
+	for _, name := range names {
+		h.join(name, "")
+	}
+	return h
+}
+
+func (h *household) join(name, account string) {
+	h.t.Helper()
+	invitation, _ := h.store.Invite("example.org", account)
+	if err := h.store.Join(invitation, strings.Repeat(name, 32), name); err != nil {
+		h.t.Fatal(err)
+	}
+	h.who[name], _ = h.store.Who(strings.Repeat(name, 32))
+}
+
+func pageOf(name string) string { return strings.Repeat(name, 16) }
+
+// ask sends a request from the page of a person, or from another page of theirs.
+func (h *household) ask(name, method, path string, body map[string]string, answer any) int {
+	h.t.Helper()
+	if body != nil && body["page"] == "" {
+		body["page"] = pageOf(name)
+	}
+	sent, _ := json.Marshal(body)
+	r, _ := http.NewRequest(method, h.url+path, bytes.NewReader(sent))
+	r.Header = http.Header{"Cookie": {sessionCookie + "=" + strings.Repeat(name, 32)}, "Device": {h.who[name].Device}}
+	response, err := http.DefaultClient.Do(r)
+	if err != nil {
+		h.t.Error(err)
+		return 0
+	}
+	defer response.Body.Close()
+	if answer != nil {
+		json.NewDecoder(response.Body).Decode(answer)
+	}
+	return response.StatusCode
+}
+
+func (h *household) call(name, other string) (*callView, int) {
+	h.t.Helper()
+	var view *callView
+	code := h.ask(name, "POST", "/api/calls", map[string]string{"account": h.who[other].ID}, &view)
+	return view, code
+}
+
+func (h *household) act(name, id, what string) int {
+	h.t.Helper()
+	return h.ask(name, "POST", "/api/calls/"+id+"/"+what, map[string]string{}, nil)
+}
+
+func (h *household) current(name string) *callView {
+	h.t.Helper()
+	var home struct{ Call *callView }
+	h.ask(name, "GET", "/api/home", nil, &home)
+	return home.Call
+}
+
+// lines are the calls in the conversation of two people, and how many of them are news for each.
+func (h *household) lines(one, two string) string {
+	h.t.Helper()
+	room, _ := h.store.Direct(h.who[one].ID, h.who[two].ID)
+	events, _ := h.store.Events(room, h.who[one].ID, -1)
+	var lines []string
+	for _, event := range events {
+		from := one
+		if event.From == h.who[two].ID {
+			from = two
+		}
+		lines = append(lines, from+event.Payload)
+	}
+	return fmt.Sprintf("%s %d %d", strings.Join(lines, " "), h.unread(one, two), h.unread(two, one))
+}
+
+func (h *household) unread(name, about string) int {
+	contacts, _ := h.store.Contacts(h.who[name].ID)
+	for _, contact := range contacts {
+		if contact.ID == h.who[about].ID {
+			return contact.Unread
+		}
+	}
+	return -1
+}
+
+// open connects a page, usually the one of that name.
+func (h *household) open(name, page string) *websocket.Conn {
+	h.t.Helper()
+	line, _, err := websocket.Dial(h.t.Context(), h.url+"/api/ws?device="+h.who[name].Device+"&page="+page, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Cookie": {sessionCookie + "=" + strings.Repeat(name, 32)}},
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { line.CloseNow() })
+	return line
+}
+
+// listen answers the pings of the server.
+func listen(line *websocket.Conn) *websocket.Conn {
+	go func() {
+		for err := error(nil); err == nil; {
+			_, _, err = line.Read(context.Background())
+		}
+	}()
+	return line
+}
+
+func eventually(t *testing.T, what string, true func() bool) {
+	t.Helper()
+	for start := time.Now(); !true(); time.Sleep(5 * time.Millisecond) {
+		if time.Since(start) > 5*time.Second {
+			t.Fatalf("never: %s", what)
+		}
+	}
+}
+
+func TestOutcomes(t *testing.T) {
+	h := newHousehold(t, "a1", "b2", "e3")
+	h.join("c4", h.who["b2"].ID) // a second device of b2
+
+	for _, step := range []struct {
+		do   func(id string)
+		want string // the lines, what is news for the caller and for the other
+	}{
+		{func(id string) { h.act("a1", id, "end") }, `{"call":"cancelled"} 0 1`},
+		{func(id string) { h.act("c4", id, "end") }, `{"call":"declined"} 0 0`},
+		{func(id string) { h.act("b2", id, "answer"); h.act("a1", id, "end") }, `{"call":"ended"} 0 0`},
+		{func(id string) { h.act("b2", id, "answer"); h.act("b2", id, "end") }, `{"call":"ended"} 0 0`},
+	} {
+		view, code := h.call("a1", "b2")
+		if code != 200 || view.Incoming || view.Answered || view.Person != h.who["b2"].ID {
+			t.Fatalf("calling: %d, %+v", code, view)
+		}
+		for _, device := range []string{"b2", "c4"} {
+			if seen := h.current(device); seen == nil || seen.ID != view.ID || !seen.Incoming || seen.Person != h.who["a1"].ID {
+				t.Errorf("%s sees %+v", device, seen)
+			}
+		}
+		if seen := h.current("e3"); seen != nil {
+			t.Errorf("a stranger sees %+v", seen)
+		}
+		if code := h.act("e3", view.ID, "answer"); code != 404 {
+			t.Errorf("a stranger answers: %d", code)
+		}
+		if h.act("e3", view.ID, "end"); h.current("a1") == nil {
+			t.Error("a stranger ended the call")
+		}
+		if code := h.act("a1", view.ID, "answer"); code != 404 {
+			t.Errorf("the caller answers: %d", code)
+		}
+		step.do(view.ID)
+		for _, name := range []string{"a1", "b2", "c4"} {
+			if seen := h.current(name); seen != nil {
+				t.Errorf("%s still sees %+v", name, seen)
+			}
+		}
+		if got := h.lines("a1", "b2"); !strings.HasSuffix(got, "a1"+step.want) {
+			t.Errorf("%s, want %s", got, step.want)
+		}
+		// Too late for anything else.
+		if code := h.act("b2", view.ID, "answer"); code != 404 {
+			t.Errorf("answered after the end: %d", code)
+		}
+		h.act("b2", view.ID, "end")
+		if got := h.lines("a1", "b2"); !strings.HasSuffix(got, "a1"+step.want) {
+			t.Errorf("a second end left %s", got)
+		}
+		room, _ := h.store.Direct(h.who["a1"].ID, h.who["b2"].ID)
+		events, _ := h.store.Events(room, h.who["b2"].ID, -1)
+		h.store.See(room, h.who["b2"].ID, events[len(events)-1].Seq)
+	}
+
+	// What somebody wrote before and nobody read stays news, one's own words do not count.
+	room, _ := h.store.Direct(h.who["a1"].ID, h.who["b2"].ID)
+	h.store.Send(room, h.who["b2"], store.Message{ID: "own", Version: 1})
+	view, _ := h.call("a1", "b2")
+	h.act("b2", view.ID, "end")
+	if got := h.unread("b2", "a1"); got != 0 {
+		t.Errorf("%d unread after own words and a declined call", got)
+	}
+	h.store.Send(room, h.who["a1"], store.Message{ID: "news", Version: 1})
+	view, _ = h.call("a1", "b2")
+	h.act("b2", view.ID, "end")
+	if got := h.unread("b2", "a1"); got == 0 {
+		t.Error("a declined call hides an unread message")
+	}
+}
+
+func TestOnlyTheTwoDevicesGetIn(t *testing.T) {
+	h := newHousehold(t, "a1", "b2", "e3")
+	h.join("c4", h.who["b2"].ID)
+	h.join("d5", h.who["a1"].ID)
+	view, _ := h.call("a1", "b2")
+	if code := h.act("a1", view.ID, "join"); code != 404 {
+		t.Errorf("in before the answer: %d", code)
+	}
+	if code := h.act("c4", view.ID, "answer"); code != 200 {
+		t.Fatalf("answer: %d", code)
+	}
+	if code := h.act("c4", view.ID, "answer"); code != 200 {
+		t.Errorf("the same answer again: %d", code)
+	}
+	if code := h.ask("c4", "POST", "/api/calls/"+view.ID+"/answer", map[string]string{"page": pageOf("ff")}, nil); code != 404 {
+		t.Errorf("another window answers too: %d", code)
+	}
+	for name, want := range map[string]int{"a1": 200, "c4": 200, "b2": 404, "d5": 404, "e3": 404} {
+		var in struct{ Grant string }
+		if code := h.ask(name, "POST", "/api/calls/"+view.ID+"/join", map[string]string{}, &in); code != want {
+			t.Errorf("%s joins: %d", name, code)
+		} else if want == 200 {
+			token, err := jwt.Parse(in.Grant, func(*jwt.Token) (any, error) { return []byte("secret"), nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			claims := token.Claims.(jwt.MapClaims)
+			if claims["sub"] != h.who[name].Device || claims["name"] != h.who[name].Name || claims["video"].(map[string]any)["room"] != view.ID {
+				t.Errorf("%s gets %v", name, claims)
+			}
+		}
+		if seen := h.current(name); (seen != nil) != (want == 200) {
+			t.Errorf("%s sees %+v", name, seen)
+		}
+	}
+	// A device that lost the race cannot end what it is not in.
+	if h.act("b2", view.ID, "end"); h.current("a1") == nil {
+		t.Error("the other device ended the call")
+	}
+	if code := h.ask("a1", "POST", "/api/calls/"+view.ID+"/join", map[string]string{"page": "x"}, nil); code != 400 {
+		t.Errorf("a page without an ID: %d", code)
+	}
+}
+
+func TestBusy(t *testing.T) {
+	h := newHousehold(t, "a1", "b2", "e3")
+	h.join("d5", h.who["a1"].ID)
+	first, _ := h.call("a1", "b2")
+	if again, code := h.call("a1", "b2"); code != 409 || again != nil {
+		t.Errorf("calling twice: %d, %+v", code, again)
+	}
+	if view, code := h.call("d5", "e3"); code != 409 || view != nil {
+		t.Errorf("a second call of the same person: %d, %+v", code, view)
+	}
+	for range 2 { // while it rings, and after the answer
+		for _, other := range []string{"a1", "b2"} {
+			if view, code := h.call("e3", other); code != 200 || view != nil {
+				t.Errorf("calling a busy person: %d, %+v", code, view)
+			}
+		}
+		h.act("b2", first.ID, "answer")
+	}
+	if got, want := h.lines("e3", "b2"), `e3{"call":"busy"} e3{"call":"busy"} 0 2`; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+	if h.act("a1", first.ID, "end"); h.current("b2") != nil {
+		t.Error("the call goes on")
+	}
+	if view, _ := h.call("e3", "b2"); view == nil {
+		t.Error("still busy after the end")
+	}
+	if _, code := h.call("e3", "e3"); code != 404 {
+		t.Errorf("calling oneself: %d", code)
+	}
+}
+
+func TestBothCallAtOnce(t *testing.T) {
+	h := newHousehold(t, "a1", "b2")
+	first, _ := h.call("a1", "b2")
+	second, code := h.call("b2", "a1")
+	if code != 200 || second == nil || second.ID != first.ID || !second.Answered {
+		t.Fatalf("%d, %+v", code, second)
+	}
+	for _, name := range []string{"a1", "b2"} {
+		if code := h.act(name, first.ID, "join"); code != 200 {
+			t.Errorf("%s joins: %d", name, code)
+		}
+	}
+}
+
+// Whatever comes first decides, and both sides and the history agree on it.
+func TestAnswerRacesTheEnd(t *testing.T) {
+	h := newHousehold(t, "a1", "b2")
+	h.join("c4", h.who["b2"].ID)
+	seen := map[string]int{}
+	for i := range 60 {
+		view, _ := h.call("a1", "b2")
+		codes := map[string]int{}
+		var mu sync.Mutex
+		var all sync.WaitGroup
+		for _, act := range []struct{ name, what string }{{"b2", "answer"}, {"c4", "answer"}, {"a1", "end"}} {
+			all.Go(func() {
+				if act.what == "end" {
+					time.Sleep(time.Duration(i%6) * 100 * time.Microsecond)
+				}
+				code := h.act(act.name, view.ID, act.what)
+				mu.Lock()
+				defer mu.Unlock()
+				codes[act.name] = code
+			})
+		}
+		all.Wait()
+		answered := codes["b2"] == 200 || codes["c4"] == 200
+		if codes["b2"] == 200 && codes["c4"] == 200 {
+			t.Fatal("two devices answered")
+		}
+		for name := range codes {
+			if left := h.current(name); left != nil {
+				t.Fatalf("%s still sees %+v", name, left)
+			}
+		}
+		room, _ := h.store.Direct(h.who["a1"].ID, h.who["b2"].ID)
+		events, _ := h.store.Events(room, h.who["a1"].ID, int64(i))
+		want := `{"call":"cancelled"}`
+		if answered {
+			want = `{"call":"ended"}`
+		}
+		if len(events) != 1 || events[0].Payload != want || events[0].ID != view.ID {
+			t.Fatalf("answers %v left %+v", codes, events)
+		}
+		seen[want]++
+	}
+	t.Log(seen)
+}
+
+func hurry(t *testing.T, faster pace) {
+	before := usual
+	t.Cleanup(func() { usual = before })
+	usual = faster
+}
+
+func TestNobodyAnswers(t *testing.T) {
+	hurry(t, pace{time.Hour, time.Hour, 300 * time.Millisecond, time.Hour, 10 * time.Millisecond})
+	h := newHousehold(t, "a1", "b2")
+	began := time.Now()
+	view, _ := h.call("a1", "b2")
+	eventually(t, "it stops ringing", func() bool { return h.current("b2") == nil })
+	if took := time.Since(began); took < 300*time.Millisecond {
+		t.Errorf("stopped after %v", took)
+	}
+	eventually(t, "missed", func() bool { return h.lines("a1", "b2") == `a1{"call":"missed"} 0 1` })
+	if code := h.act("b2", view.ID, "answer"); code != 404 {
+		t.Errorf("answered too late: %d", code)
+	}
+}
+
+func TestASideThatIsGoneEndsTheCall(t *testing.T) {
+	hurry(t, pace{50 * time.Millisecond, time.Second, time.Hour, 400 * time.Millisecond, 10 * time.Millisecond})
+	h := newHousehold(t, "a1", "b2")
+	anna, peter := listen(h.open("a1", pageOf("a1"))), listen(h.open("b2", pageOf("b2")))
+	view, _ := h.call("a1", "b2")
+	h.act("b2", view.ID, "answer")
+
+	// A page that comes back in time keeps its call, also more than once.
+	for range 3 {
+		anna.CloseNow()
+		time.Sleep(200 * time.Millisecond)
+		anna = listen(h.open("a1", pageOf("a1")))
+		time.Sleep(100 * time.Millisecond)
+	}
+	if h.current("a1") == nil || h.current("b2") == nil {
+		t.Fatal("the call ended although both are there")
+	}
+	// Another window of the same device is not the one that holds the call.
+	listen(h.open("b2", pageOf("ff")))
+	peter.CloseNow()
+	eventually(t, "the call ends", func() bool { return h.current("a1") == nil })
+	eventually(t, "the line", func() bool { return strings.HasPrefix(h.lines("a1", "b2"), `a1{"call":"ended"`) })
+
+	// It takes over when it joins.
+	view, _ = h.call("a1", "b2")
+	h.act("b2", view.ID, "answer")
+	if code := h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]string{"page": pageOf("ff")}, nil); code != 200 {
+		t.Fatalf("taking over: %d", code)
+	}
+	time.Sleep(600 * time.Millisecond)
+	if h.current("a1") == nil {
+		t.Error("the call ended although another window holds it")
+	}
+}
+
+// A line that takes words but never answers is dead.
+func TestASilentLineIsGone(t *testing.T) {
+	hurry(t, pace{50 * time.Millisecond, 200 * time.Millisecond, time.Hour, time.Hour, time.Hour})
+	h := newHousehold(t, "a1", "b2")
+	line := h.open("a1", pageOf("a1"))
+	time.Sleep(600 * time.Millisecond) // nobody reads, so nobody answers the ping
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for err := error(nil); err == nil; {
+		_, _, err = line.Read(ctx)
+	}
+	if ctx.Err() != nil {
+		t.Error("the server still holds the line")
+	}
+}

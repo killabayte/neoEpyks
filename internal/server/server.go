@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/killabayte/neoEpyks/internal/media"
 	"github.com/killabayte/neoEpyks/internal/store"
 )
 
@@ -16,11 +17,11 @@ import (
 const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
 	"connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// New serves the web client and the household, and passes call signalling on to LiveKit.
-func New(client fs.FS, household *store.Store, livekit *url.URL) http.Handler {
+// New serves the web client and the household, and passes call signalling on to LiveKit, whose keys it holds.
+func New(client fs.FS, household *store.Store, livekit *url.URL, keys media.Keys) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(client))
-	people := people{household, &hub{pages: map[chan struct{}]string{}}}
+	people := people{household, &hub{pages: map[chan struct{}]page{}}, &calls{media: keys, active: map[string]*call{}}, usual}
 	mux.HandleFunc("POST /api/join", people.join)
 	mux.HandleFunc("GET /api/home", people.signedIn(people.home))
 	mux.HandleFunc("GET /api/ws", people.asDevice(people.live))
@@ -28,6 +29,10 @@ func New(client fs.FS, household *store.Store, livekit *url.URL) http.Handler {
 	mux.HandleFunc("GET /api/rooms/{room}/events", people.asDevice(people.events))
 	mux.HandleFunc("POST /api/rooms/{room}/events", people.asDevice(people.send))
 	mux.HandleFunc("POST /api/rooms/{room}/seen", people.asDevice(people.see))
+	mux.HandleFunc("POST /api/calls", people.asDevice(people.startCall))
+	mux.HandleFunc("POST /api/calls/{call}/answer", people.asDevice(people.answerCall))
+	mux.HandleFunc("POST /api/calls/{call}/join", people.asDevice(people.joinCall))
+	mux.HandleFunc("POST /api/calls/{call}/end", people.asDevice(people.endCall))
 	// Exactly the signalling paths. LiveKit's administration API stays private.
 	signalling := signallingProxy(livekit)
 	for _, path := range []string{"/rtc", "/rtc/validate", "/rtc/v1", "/rtc/v1/validate"} {
