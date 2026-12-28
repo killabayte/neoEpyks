@@ -416,7 +416,7 @@ func TestASideThatIsGoneEndsTheCall(t *testing.T) {
 	view, _ = h.call("a1", "b2")
 	h.act("b2", view.ID, "answer")
 	h.act("a1", view.ID, "join")
-	if code := h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]string{"page": pageOf("ff")}, nil); code != 200 {
+	if code := h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]string{"page": pageOf("ff"), "from": pageOf("b2")}, nil); code != 200 {
 		t.Fatalf("taking over: %d", code)
 	}
 	time.Sleep(600 * time.Millisecond)
@@ -443,38 +443,46 @@ func TestASideThatNeverJoinsEndsTheCall(t *testing.T) {
 	}
 }
 
-// Windows of one browser: the last one that joined holds the call, and trouble in another one does not end it.
+// Windows of one browser: one of them holds the call until another one takes it over, and trouble in another one does
+// not end it.
 func TestWindows(t *testing.T) {
 	h := newHousehold(t, "a1", "b2")
 	view, _ := h.call("a1", "b2")
-	in := func(what, page string) {
+	in := func(want int, what, page, from string) {
 		t.Helper()
-		if code := h.ask("a1", "POST", "/api/calls/"+view.ID+"/"+what, map[string]string{"page": page}, nil); code != 200 {
+		if code := h.ask("a1", "POST", "/api/calls/"+view.ID+"/"+what, map[string]string{"page": page, "from": from}, nil); code != want {
 			t.Fatalf("%s: %d", what, code)
 		}
 	}
+	first := pageOf("a1")
 	second := h.open("a1", pageOf("ff"))
 	second.Read(t.Context()) // its first word, so the server knows it
 	listen(second)
 	for _, ringing := range []bool{true, false} {
-		in("join", pageOf("a1"))
-		in("join", pageOf("ff"))
-		in("end", pageOf("a1"))
+		in(200, "join", first, "")
+		in(404, "join", pageOf("ff"), "")
+		in(404, "join", pageOf("ff"), pageOf("ee"))
+		in(200, "join", pageOf("ff"), first)
+		in(200, "join", pageOf("ff"), first) // the answer got lost
+		in(404, "join", first, "")           // late
+		in(404, "join", first, first)
+		in(200, "end", first, "")
 		if seen := h.current("a1"); seen == nil || seen.Page != pageOf("ff") || seen.Answered == ringing {
 			t.Errorf("a1 sees %+v", seen)
 		}
+		in(200, "join", first, pageOf("ff"))
 		h.act("b2", view.ID, "answer")
 	}
 	if seen := h.current("b2"); seen == nil || seen.Page != pageOf("b2") {
 		t.Errorf("b2 sees %+v", seen)
 	}
-	in("end", pageOf("ff"))
+	in(200, "end", first, "")
 	if h.current("b2") != nil {
 		t.Error("the window that holds the call cannot end it")
 	}
 	// The window from before the reload is gone, so nobody else holds this one.
 	view, _ = h.call("a1", "b2")
-	in("end", pageOf("ee"))
+	in(200, "end", pageOf("ee"), "")
 	if h.current("b2") != nil {
 		t.Error("it rings on although the only window has a problem")
 	}

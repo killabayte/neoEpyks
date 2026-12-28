@@ -4,14 +4,20 @@ import { ask } from "./messages";
 
 export type Problem = "microphone" | "network" | "elsewhere";
 
+/** The server stops the ringing after 30 seconds. A window that does not hear of it has lost the connection. */
+const longestRing = 35_000;
+
 interface Held {
   /** The other account. */
   person: string;
   /** Unknown until the server answered. */
   id?: string;
+  /** The window that held the call when this one was asked to take it over. */
+  from?: string;
   /** What the server said before this moment does not know that this window holds the call. */
   known: number;
   microphone: Promise<boolean>;
+  muted: boolean;
   joining: boolean;
   /** Runs while it rings. */
   deadline: number;
@@ -28,12 +34,16 @@ export class Phone {
   problem: { person: string; problem: Problem } | undefined;
   /** Calls that ended here. The home may still show them for a moment. */
   private over = new Set<string>();
+  /** A call that rings here, and one that did so for longer than any call does. */
+  private ringing: { id: string; timer: number } | undefined;
+  private expired: string | undefined;
 
   constructor(private device: string, private changed: () => void, private refresh: () => Promise<void>) {}
 
   /** A call that rings for this person, or that another window holds. */
   other({ call }: Home): Ring | undefined {
-    return call && !this.held && !this.over.has(call.id) ? call : undefined;
+    if (!call || this.held || this.over.has(call.id) || (!call.answered && call.id === this.expired)) return undefined;
+    return call;
   }
 
   /** The three that follow must run in a click handler. */
@@ -71,11 +81,22 @@ export class Phone {
   /** Brings the call into this window. */
   async take(ring: Ring): Promise<void> {
     if (this.busy()) return;
-    return this.join(this.hold(ring.person, ring.id));
+    return this.join(this.hold(ring.person, ring.id, ring.page));
   }
 
   /** Compares the call in this window with what the server says now. */
   follow({ call, asked }: Home): void {
+    const rings = call?.incoming && !call.answered ? call.id : undefined;
+    if (rings !== this.ringing?.id) {
+      clearTimeout(this.ringing?.timer);
+      this.ringing = rings === undefined ? undefined : {
+        id: rings,
+        timer: window.setTimeout(() => {
+          this.expired = rings;
+          this.changed();
+        }, longestRing),
+      };
+    }
     const { held } = this;
     if (!held || asked < held.known) return;
     if (call?.id !== held.id || call!.page !== page) this.drop(); // over, or in another window
@@ -92,8 +113,10 @@ export class Phone {
   async end(id: string, page?: string): Promise<void> {
     this.over.add(id);
     this.changed();
-    // If that fails, the call is shown again, and with it the button to end it.
-    if (await ask(this.device, `/api/calls/${id}/end`, { page }) === "unreachable") this.over.delete(id);
+    // Until the server knows it, the other person waits. To end a call twice does no harm.
+    for (let pause = 1000; await ask(this.device, `/api/calls/${id}/end`, { page }) === "unreachable"; pause = Math.min(2 * pause, 8000)) {
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
     await this.refresh();
     if (!page) return;
     this.over.delete(id);
@@ -113,12 +136,12 @@ export class Phone {
 
   private busy = () => this.held !== undefined;
 
-  private hold(person: string, id?: string): Held {
+  private hold(person: string, id?: string, from?: string): Held {
     const call = new Call(this.changed, (elsewhere) => {
-      if (elsewhere) this.drop();
+      if (elsewhere) void this.displaced(held);
       else this.fail(held, "network");
     });
-    const held: Held = { person, id, known: Infinity, microphone: call.prepare(), joining: false, deadline: 0, call };
+    const held: Held = { person, id, from, known: Infinity, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
     this.held = held;
     this.problem = undefined;
     this.changed();
@@ -131,16 +154,37 @@ export class Phone {
     if (!(await held.microphone)) return this.fail(held, "microphone");
     if (this.held !== held) return;
     clearTimeout(held.deadline);
-    const access = await ask<{ grant?: string }>(this.device, `/api/calls/${held.id}/join`, { page });
+    const access = await this.access(held);
     if (this.held !== held) return;
-    if (access === "refused") return this.drop(); // over meanwhile
+    if (access === "refused") return this.drop(); // over meanwhile, or in another window
     if (typeof access === "string") return this.fail(held, "network");
+    held.from = undefined;
     if (held.known === Infinity) this.confirm(held);
     if (!access.grant) { // it still rings
       held.joining = false;
       return this.wait(held);
     }
-    if (!(await held.call.join(access.grant))) this.fail(held, "network");
+    if (!(await held.call.join(access.grant, held.muted))) this.fail(held, "network");
+  }
+
+  private access = ({ id, from }: Held) =>
+    ask<{ grant?: string }>(this.device, `/api/calls/${id}/join`, { page, from });
+
+  /**
+   * LiveKit keeps the window of a browser that came in last. That can be one that lost the call meanwhile, so the
+   * server decides whether this one comes in again.
+   */
+  private async displaced(held: Held): Promise<void> {
+    if (this.held !== held) return;
+    const { view } = held.call;
+    held.call.leave();
+    held.from = undefined;
+    const access = await this.access(held);
+    if (this.held !== held) return;
+    if (typeof access === "string") return this.drop();
+    const again = this.hold(held.person, held.id);
+    again.muted = view.phase === "live" ? view.muted : held.muted;
+    return this.join(again);
   }
 
   /** From now on the home has to show the call in this window. */
@@ -149,10 +193,9 @@ export class Phone {
     void this.refresh();
   }
 
-  /** The server stops the ringing after 30 seconds. Whoever does not hear of it has lost the connection. */
   private wait(held: Held): void {
     held.call.ring();
-    held.deadline = window.setTimeout(() => this.fail(held, "network"), 35_000);
+    held.deadline = window.setTimeout(() => this.fail(held, "network"), longestRing);
   }
 
   /** A call that does not work ends for both, so nobody waits for nothing. */

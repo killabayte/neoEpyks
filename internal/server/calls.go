@@ -152,7 +152,7 @@ func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Sessi
 
 // answerCall lets the first device win. The same window may repeat the request.
 func (p people) answerCall(w http.ResponseWriter, r *http.Request, me store.Session) {
-	p.inCall(w, r, me, func(c *call, my *side, page string) (any, error) {
+	p.inCall(w, r, me, func(c *call, my *side, page, _ string) (any, error) {
 		if my != &c.callee || !c.answered.IsZero() && my.page != page {
 			return nil, errNoCall
 		}
@@ -164,11 +164,11 @@ func (p people) answerCall(w http.ResponseWriter, r *http.Request, me store.Sess
 	})
 }
 
-// joinCall gives the call to a window of a device that takes part. After the answer it is let into the LiveKit room.
-// The window that held the call before learns that it does not any more.
+// joinCall lets the window that holds the call into the LiveKit room, once somebody answered. Another window of the
+// device takes the call over if it names the window that holds it, so a request that comes late takes nothing back.
 func (p people) joinCall(w http.ResponseWriter, r *http.Request, me store.Session) {
-	p.inCall(w, r, me, func(c *call, my *side, page string) (any, error) {
-		if c.answered.IsZero() && my == &c.callee {
+	p.inCall(w, r, me, func(c *call, my *side, page, from string) (any, error) {
+		if c.answered.IsZero() && my == &c.callee || my.page != page && my.page != from {
 			return nil, errNoCall
 		}
 		my.take(me, page)
@@ -182,8 +182,8 @@ func (p people) joinCall(w http.ResponseWriter, r *http.Request, me store.Sessio
 }
 
 func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
-	act func(c *call, my *side, page string) (any, error)) {
-	var body struct{ Page string }
+	act func(c *call, my *side, page, from string) (any, error)) {
+	var body struct{ Page, From string }
 	if !read(w, r, &body) {
 		return
 	}
@@ -195,7 +195,7 @@ func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
 	c, my, err := p.calls.find(r.PathValue("call"), me)
 	var result any
 	if err == nil {
-		result, err = act(c, my, body.Page)
+		result, err = act(c, my, body.Page, body.From)
 	}
 	p.calls.mu.Unlock()
 	if err == nil {

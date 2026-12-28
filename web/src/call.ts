@@ -76,12 +76,13 @@ export class Call {
     this.#show({ phase: "calling" });
   }
 
-  async join(grant: string): Promise<boolean> {
+  async join(grant: string, muted: boolean): Promise<boolean> {
     this.#show({ phase: "connecting" });
     const room = new Room();
     this.#room = room;
     this.#listen(room);
     try {
+      if (muted) await this.#microphone!.mute();
       await room.connect(location.origin, grant);
       await room.localParticipant.publishTrack(this.#microphone!);
     } catch {

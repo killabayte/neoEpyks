@@ -212,6 +212,75 @@ test("a caller who loses the connection does not ring forever", async ({ browser
   expect(await microphone(one)).toEqual(["ended"]);
 });
 
+test("a window that lost the call does not take it back late", async ({ browser }) => {
+  const [one, two] = await couple(browser, "Larisa", "Fyodor");
+  // The first window asks for its way in and gets the answer only when the second one has the call.
+  let release = () => {};
+  const late = new Promise<void>((resolve) => (release = resolve));
+  let reached = () => {};
+  const asked = new Promise<void>((resolve) => (reached = resolve));
+  let joins = 0;
+  await one.route("**/api/calls/*/join", async (route) => {
+    const response = await route.fetch();
+    if (joins++ === 0) {
+      reached();
+      await late;
+    }
+    await route.fulfill({ response });
+  });
+  await button(one, "Call").click();
+  await button(two, "Answer").click();
+  await asked;
+  // It does not hear either that it lost the call.
+  await one.route("**/api/home", (route) => route.abort());
+  const tab = await one.context().newPage();
+  await tab.goto("/");
+  await button(tab, "Return to the call").click();
+  await expect.poll(() => heard(two)).toBeGreaterThan(0.0001);
+  await button(tab, "Mute").click();
+  let returned = 0;
+  tab.on("request", (request) => void (request.url().endsWith("/join") && returned++));
+  release();
+  await expect.poll(() => returned).toBeGreaterThan(0); // LiveKit let the first one in, and the second one came back
+  await expect.poll(() => joins).toBe(2); // the first one was refused
+  await expect(button(one, "Mute")).toHaveCount(0);
+  await expect.poll(() => heard(tab)).toBeGreaterThan(0.0001);
+  expect(await heard(two)).toBeLessThan(0.000001); // still muted
+  await button(tab, "Unmute").click();
+  await expect.poll(() => heard(two)).toBeGreaterThan(0.0001);
+});
+
+test("hanging up reaches the server in the end", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  let attempts = 0;
+  await alice.route("**/api/calls/*/end", (route) => attempts++ < 2 ? route.abort() : route.continue());
+  await button(alice, "Hang up").click();
+  await expect(messages(bob)).toHaveText(["Today", /^Call ·/]);
+  await expect(messages(alice)).toHaveText(["Today", /^Call ·/]);
+  expect(attempts).toBe(3);
+});
+
+test("a page without a connection stops showing that somebody calls", async ({ browser }) => {
+  const [one, two] = await couple(browser, "Ulyana", "Matvei");
+  await two.clock.install();
+  const net = await line(two);
+  await button(one, "Call").click();
+  await expect(two).toHaveTitle("Ulyana is calling");
+  await net.disconnect();
+  await two.clock.fastForward(30_000);
+  await expect(status(two, "Incoming call")).toBeVisible();
+  await two.clock.fastForward(6_000);
+  await expect(two.getByRole("heading", { name: "Welcome, Matvei!" })).toBeVisible();
+  await two.clock.runFor(100);
+  await expect(two).toHaveTitle("neoEpyks");
+  // The next call is shown again.
+  await button(one, "Hang up").click();
+  await net.connect();
+  await button(one, "Call").click();
+  await two.clock.runFor(4_000);
+  await expect(status(two, "Incoming call")).toBeVisible();
+});
+
 test("a call that cannot connect is explained and ends", async ({ browser }) => {
   const [one, two] = await couple(browser, "Yulia", "Maksim");
   await two.routeWebSocket(/\/rtc/, (socket) => socket.close());
