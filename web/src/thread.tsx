@@ -2,7 +2,7 @@ import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Contact, Home, Person } from "./household";
 import { ask, isSame, textOf, type Event, type Outbox, type Pending } from "./messages";
-import { Answer, Icon, initials } from "./screens";
+import { Answer, Icon, initials, tint } from "./screens";
 import { language, t } from "./texts";
 
 const page = 100; // as the server
@@ -197,9 +197,8 @@ function Composer({ person, drafts, send }: {
   );
 }
 
-/** The colour belongs to the person, wherever they stand in the list. */
 export function Portrait({ person }: { person: Person }) {
-  return <span class={`portrait tint-${person.id.charCodeAt(0) % 3}`} aria-hidden="true">{initials(person.name)}</span>;
+  return <span class={`portrait ${tint(person)}`} aria-hidden="true">{initials(person.name)}</span>;
 }
 
 const locale = language === "ru" ? "ru" : "en-GB";

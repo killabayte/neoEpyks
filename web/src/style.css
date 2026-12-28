@@ -257,8 +257,8 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 }
 
 .contact .portrait { font-size: 1.2rem; background: #aeddef; }
-.contact .tint-1, .peer .tint-1, .history .tint-1 { color: #244478; background: #ccdff8; }
-.contact .tint-2, .peer .tint-2, .history .tint-2 { color: #305163; background: #d7e8ef; }
+.contact .tint-1, .peer .tint-1, .history .tint-1, .avatar.tint-1 { color: #244478; background: #ccdff8; }
+.contact .tint-2, .peer .tint-2, .history .tint-2, .avatar.tint-2 { color: #305163; background: #d7e8ef; }
 .contact[aria-current] { background: #c7ecfc; font-weight: 500; }
 .contact:focus-visible, .history:focus-visible { outline-offset: -3px; }
 .unread { position: relative; margin-left: auto; font-weight: 600; color: #9b4600; }
@@ -540,31 +540,34 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   place-items: center;
   width: var(--size);
   height: var(--size);
-  font-size: calc(var(--size) * .42);
-  color: white;
-  background: #116c99;
-  border: 1px solid #78bad8;
+  font-size: calc(var(--size) * .38);
+  color: #005575;
+  background: #aeddef;
+  border-radius: 50%;
 }
 
-.self .avatar { background: #234b64; border-color: #7499ae; }
-.waiting .avatar { color: #c7ecfc; background: #005480; }
-.waiting .avatar .icon { width: 76%; height: 76%; align-self: end; }
+.self .avatar { color: #005575; background: #c7ecfc; }
+.waiting .avatar { overflow: hidden; color: #c7ecfc; background: #005480; }
+.waiting .avatar .icon { width: 90%; height: 90%; transform: translateY(14%); } /* the rim cuts the shoulders */
 [aria-current="true"] .avatar { outline: 3px solid #00aff0; outline-offset: 2px; }
 
 .voice, .roster .muted {
   display: grid;
   place-items: center;
   position: absolute;
-  bottom: -5px;
-  right: -5px;
+  /* On the rim of the portrait, with a dark line around it. */
+  bottom: 14.6%;
+  right: 14.6%;
+  transform: translate(50%, 50%);
   width: clamp(24px, 25%, 38px);
   aspect-ratio: 1;
   border-radius: 50%;
   color: #012b40;
   background: #00aff0;
+  box-shadow: 0 0 0 2px #012b40;
 }
 
-.voice .icon, .roster .muted .icon { margin: 0; width: 70%; height: 70%; }
+.voice .icon, .roster .muted .icon { margin: 0; width: 75%; height: 75%; }
 .identity { min-width: 0; max-width: 100%; }
 .people .name, .waiting p { font-size: clamp(1.15rem, 3vw, 1.4rem); }
 .name span { font: .85em "Segoe UI", system-ui, sans-serif; }
@@ -708,10 +711,10 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   min-width: 0;
   gap: .75rem;
 }
-.roster .avatar { --size: 36px; font-size: 1rem; font-weight: 400; }
+.roster .avatar { --size: 36px; font-size: .95rem; font-weight: 400; }
 .roster .name, .source { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.roster .voice, .roster .muted { width: 19px; right: -7px; bottom: -5px; }
-.roster .muted { inset: auto auto -5px 24px; color: white; background: #b5162d; }
+.roster .voice, .roster .muted { width: 16px; inset: auto auto -5px 25px; transform: none; }
+.roster .muted { color: white; background: #b5162d; }
 .roster .muted span {
   position: absolute;
   clip-path: inset(50%);
@@ -724,8 +727,8 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .roster .name { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
   .roster li { flex: none; gap: 0; }
   .roster { gap: 14px; padding: 6px 10px; }
-  .roster .avatar { --size: 32px; font-size: .9rem; }
-  .roster .muted { left: 20px; }
+  .roster .avatar { --size: 32px; font-size: .85rem; }
+  .roster .voice, .roster .muted { left: 22px; bottom: -6px; }
   .viewer button { --disc: 40px; }
 }
 
