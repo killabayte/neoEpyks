@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { Call, Person, SharedScreen } from "./call";
+import type { Person as Account } from "./household";
 import { t } from "./texts";
 import { most, zoomable, type Zoom } from "./zoom";
 
 /** A call before both can speak. The person at the bottom is oneself. */
-export function Ringing({ name, me, status, hint, children }: {
-  name: string;
-  me: string;
+export function Ringing({ contact, me, status, hint, children }: {
+  contact: Account;
+  me: Account;
   status: string;
   hint?: string;
   children: ComponentChildren;
@@ -15,13 +16,13 @@ export function Ringing({ name, me, status, hint, children }: {
   return (
     <main class="call ringing direct">
       <header class="call-info">
-        <h1><bdi>{name}</bdi></h1>
+        <h1><bdi>{contact.name}</bdi></h1>
         <p role="status">{status}</p>
       </header>
       <div class="stage">
-        <ul class="people" role="list"><Caller person={{ id: "", name, me: false, speaking: false, muted: false }} /></ul>
+        <ul class="people" role="list"><Caller person={{ ...contact, me: false, speaking: false, muted: false }} account={contact} /></ul>
         <Dots />
-        <ul class="people" role="list"><Caller person={{ id: "", name: me, me: true, speaking: false, muted: false }} /></ul>
+        <ul class="people" role="list"><Caller person={{ ...me, me: true, speaking: false, muted: false }} account={me} /></ul>
       </div>
       {hint && <p class="notice"><Icon name="mic" />{hint}</p>}
       <footer class="actions">{children}</footer>
@@ -38,13 +39,13 @@ export function Answer({ label = t.answer, act }: { label?: string; act: () => v
 }
 
 /** The call that this window holds. */
-export function Screen({ call, name, me, hangUp }: { call: Call; name: string; me: string; hangUp: () => void }) {
+export function Screen({ call, hangUp, ...pair }: { call: Call; contact: Account; me: Account; hangUp: () => void }) {
   const { view } = call;
   switch (view.phase) {
     case "connecting":
-      return <Ringing name={name} me={me} status={t.connecting} hint={t.allowMicrophone}><HangUp act={hangUp} /></Ringing>;
+      return <Ringing {...pair} status={t.connecting} hint={t.allowMicrophone}><HangUp act={hangUp} /></Ringing>;
     case "calling":
-      return <Ringing name={name} me={me} status={t.calling}><HangUp act={hangUp} /></Ringing>;
+      return <Ringing {...pair} status={t.calling}><HangUp act={hangUp} /></Ringing>;
     case "live": {
       const { screen, myScreen, people } = view;
       const peer = people.find((person) => !person.me);
@@ -53,7 +54,7 @@ export function Screen({ call, name, me, hangUp }: { call: Call; name: string; m
       const mic = view.muted ? t.unmute : t.mute;
       const roster = (
         <ul class={screen ? "roster" : "people"} role="list">
-          {people.map((person) => <Caller key={person.id} person={person} />)}
+          {people.map((person) => <Caller key={person.id} person={person} account={person.me ? pair.me : pair.contact} />)}
         </ul>
       );
       return (
@@ -211,10 +212,14 @@ export function initials(name: string) {
     .map((word) => Array.from(word)[0]).join("").toUpperCase();
 }
 
-function Caller({ person }: { person: Person }) {
+/** The colour belongs to the person, wherever they are shown. */
+export const tint = ({ id }: Account) => `tint-${id.charCodeAt(0) % 3}`;
+
+/** In a call the ID of a person belongs to their device. */
+function Caller({ person, account }: { person: Person; account: Account }) {
   return (
     <li class={person.me ? "self" : undefined} aria-current={person.speaking || undefined}>
-      <div class="avatar" aria-hidden="true">
+      <div class={`avatar ${tint(account)}`} aria-hidden="true">
         {initials(person.name)}
         {person.speaking && <span class="voice"><Icon name="voice" /></span>}
       </div>

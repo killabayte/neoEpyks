@@ -152,10 +152,10 @@ function Window({ home, refresh, missed }: {
   };
 
   // A call fills the window and leads to the conversation, where its line stands afterwards.
-  if (held) return <Screen call={held.call} name={nameOf(held.person)} me={me.name} hangUp={() => phone.hangUp()} />;
+  if (held) return <Screen call={held.call} contact={{ id: held.person, name: nameOf(held.person) }} me={me} hangUp={() => phone.hangUp()} />;
   if (other && caller !== undefined) {
     return (
-      <Ringing name={caller} me={me.name} status={t.incoming}>
+      <Ringing contact={{ id: other.person, name: caller }} me={me} status={t.incoming}>
         <Answer act={() => {
           choose(other.person);
           void phone.answer(other);

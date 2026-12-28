@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { button, contact, couple, enter, everybodyLeaves, fresh, heard, invite, line, listed, look, messages, pair, write } from "./people";
 import { db } from "../playwright.config";
 
@@ -22,11 +22,16 @@ const watchMicrophones = (page: Page) => page.evaluate(() => {
 test("two people call, talk, mute and hang up", async ({ browser }) => {
   const [alice, bob] = await couple(browser, "Agata", "Bogdan");
   await watchMicrophones(alice);
+  // A person has the same colour in the contacts and in a call.
+  const colour = (portrait: Locator) => portrait.evaluate((x) => getComputedStyle(x).backgroundColor);
+  const other = (page: Page) => page.locator("li:not(.self) > .avatar");
+  const colours = await Promise.all([contact(alice, "Bogdan"), contact(bob, "Agata")].map((x) => colour(x.locator(".portrait"))));
   await button(alice, "Call").click();
   await expect(status(alice, "Calling…")).toBeVisible();
   await expect(alice.getByRole("heading")).toHaveText("Bogdan");
   await expect(status(bob, "Incoming call")).toBeVisible();
   await expect(bob.getByRole("heading")).toHaveText("Agata");
+  expect(await Promise.all([alice, bob].map((page) => colour(other(page))))).toEqual(colours);
   await expect(bob).toHaveTitle("Agata is calling");
   const ringing = (page: Page) => page.evaluate(() => [...(window as any).ringing].map(({ state }) => state));
   for (const page of [alice, bob]) await expect.poll(() => ringing(page)).toEqual(["running"]);
@@ -35,6 +40,7 @@ test("two people call, talk, mute and hang up", async ({ browser }) => {
   await expect.poll(() => heard(bob)).toBeGreaterThan(0.0001);
   for (const page of [alice, bob]) expect(await ringing(page)).toEqual(["closed"]);
   await expect(bob).toHaveTitle("neoEpyks");
+  expect(await Promise.all([alice, bob].map((page) => colour(other(page))))).toEqual(colours);
 
   await button(alice, "Mute").click();
   await expect(bob.getByRole("listitem").filter({ hasText: "Agata" })).toContainText("microphone off");
