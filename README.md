@@ -55,7 +55,7 @@ The reader can enlarge the document with the buttons, with two fingers or with C
 
 `neod backup ~/family.db` saves the household in one new file, even while the server is running. Keep it private. Anybody with the file can read the messages. Never copy the running database by hand.
 
-To move, stop the old server before the final backup and leave it stopped. Take the backup to the new host. Before starting the new server, run `neod restore ~/family.db` in a folder without a database. Compare the numbers of people and messages with those printed by `backup`.
+To move, stop the old server before the final backup and leave it stopped. Take the backup to the new host. Before starting the new server, run `neod restore ~/family.db` in a folder without a database. Compare the numbers of people and messages with those printed by `backup`. If the restore fails, do not start the server yet: without a database it begins an empty household.
 
 Both commands use `neoepyks.db` by default. Put `-db FILE` before the name of the backup to choose another database.
 

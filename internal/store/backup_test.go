@@ -191,6 +191,9 @@ func TestARestoredHousehold(t *testing.T) {
 		t.Fatal(err)
 	}
 	unused := []string{invited(t, s, ""), invited(t, s, anna.ID)}
+	if _, err := s.db.Exec("ANALYZE"); err != nil { // the operator may do that
+		t.Fatal(err)
+	}
 	file, elsewhere := filepath.Join(t.TempDir(), "family.db"), filepath.Join(t.TempDir(), "restored.db")
 	if _, err := Backup(path, file); err != nil {
 		t.Fatal(err)

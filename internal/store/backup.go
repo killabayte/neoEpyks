@@ -181,7 +181,9 @@ func (s *Store) verify() (int, error) {
 }
 
 func columns(db *sql.DB) (map[string]bool, error) {
-	rows, err := db.Query(`SELECT t.name || '.' || c.name FROM sqlite_schema t, pragma_table_info(t.name) c WHERE t.type = 'table'`)
+	// ANALYZE adds tables of its own.
+	rows, err := db.Query(`SELECT t.name || '.' || c.name FROM sqlite_schema t, pragma_table_info(t.name) c
+		WHERE t.type = 'table' AND t.name NOT GLOB 'sqlite_stat[1-4]'`)
 	if err != nil {
 		return nil, err
 	}
