@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { button, contact, couple, enter, everybodyLeaves, heard, invite, line, listed, look, messages, pair, write } from "./people";
+import { button, contact, couple, enter, everybodyLeaves, fresh, heard, invite, line, listed, look, messages, pair, write } from "./people";
 import { db } from "../playwright.config";
 
 // Nobody calls look() here: calls appear by themselves.
@@ -376,7 +376,8 @@ test("a call that cannot connect is explained and ends", async ({ browser }) => 
   await expect(messages(one)).toHaveText(["Today", /^Call ·/]);
 });
 
-test("the page without a link asks for one", async ({ page }) => {
+test("the page without a link asks for one", async ({ browser }) => {
+  const page = await (await fresh(browser)).newPage();
   await page.goto("/");
   await expect(page.getByRole("heading")).toHaveText("This page needs a link");
 });

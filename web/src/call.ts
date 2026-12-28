@@ -27,8 +27,8 @@ export interface SharedScreen {
   video: MediaStreamTrack;
 }
 
-/** My own screen. "unsupported": this browser cannot capture one. */
-export type MyScreen = "off" | "on" | "failed" | "unsupported";
+/** My own screen. "asking": captured, but nobody sees it yet. "unsupported": this browser cannot capture one. */
+export type MyScreen = "off" | "asking" | "on" | "failed" | "unsupported";
 
 export type CallView =
   | { phase: "connecting" }
@@ -159,6 +159,7 @@ export class Call {
       if (!capture) return this.#end(showing);
       showing.capture = capture;
       capture.on(TrackEvent.Ended, () => this.#end(showing));
+      this.#showLive();
 
       const turn = await new Promise<Turn>((resolve) => {
         showing.settle = resolve;
@@ -166,6 +167,8 @@ export class Call {
       });
       if (over() || turn !== "mine") return this.#end(showing, turn === "unknown");
       showing.mine = true;
+      this.#latest = showing.id;
+      this.#watching = false;
       this.#showLive();
       // The others find it by its name. Only the full size: by default LiveKit adds a half-size copy, and on a dip in
       // bandwidth the browser sends just that one for many seconds, and nobody can read it.
@@ -186,6 +189,8 @@ export class Call {
     this.#latest = show;
     this.#watching = presenter === "other";
     const showing = this.#showing;
+    // The capture ended before the server gave it the turn.
+    if (presenter === "me" && show !== showing?.id) this.turns.giveBack(show);
     if (showing && show !== showing.after) {
       if (show === showing.id && presenter === "me") showing.settle?.("mine"); // perhaps the answer got lost
       else this.#end(showing);
@@ -282,7 +287,8 @@ export class Call {
       since: this.#since,
       // When LiveKit loses somebody, the picture stands still for a while before the track is gone.
       screen: screen?.person.connectionQuality === ConnectionQuality.Lost ? undefined : screen,
-      myScreen: this.#showing?.mine ? "on" : !canCapture ? "unsupported" : this.#captureFailed ? "failed" : "off",
+      myScreen: this.#showing?.mine ? "on" : this.#showing?.capture ? "asking"
+        : !canCapture ? "unsupported" : this.#captureFailed ? "failed" : "off",
     });
   }
 

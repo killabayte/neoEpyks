@@ -16,6 +16,8 @@ interface Held {
   from?: string;
   /** What the server said before this moment does not know that this window holds the call. */
   known: number;
+  /** And what it said before this one can name a screen that this window has replaced. */
+  turn: number;
   microphone: Promise<boolean>;
   muted: boolean;
   joining: boolean;
@@ -37,7 +39,11 @@ export class Phone {
   /** A call that rings here, and one that did so for longer than any call does. */
   private ringing: { id: string; timer: number } | undefined;
   private expired: string | undefined;
-  private silence: number | undefined;
+  /** When the server last said that something changed, when this window last asked what, and since when it is sure. */
+  private news = 0;
+  private asked = 0;
+  private sure = 0;
+  private doubt: number | undefined;
 
   constructor(private device: string, private changed: () => void, private refresh: () => Promise<void>) {}
 
@@ -99,9 +105,11 @@ export class Phone {
       };
     }
     const { held } = this;
-    if (call && call.id === held?.id) {
+    this.asked = asked;
+    this.trust(asked);
+    if (call && call.id === held?.id && asked >= held.turn) {
       const { show, presenter, person } = call;
-      held.call.follow(show, !presenter ? undefined : presenter === person ? "other" : "me");
+      held.call.follow(show, !presenter ? undefined : presenter === person ? "other" : call.page === page ? "me" : undefined);
     }
     // The server gave this window a call, but the answer got lost, and perhaps the person hung up before.
     if (!held && call?.page === page && asked >= (this.over.get(call.id) ?? 0)) return void this.end(call);
@@ -110,12 +118,18 @@ export class Phone {
     else if (call!.answered) void this.join(held);
   }
 
-  /** Whether the server answers. Without it a person cannot learn that somebody else shows a screen now. */
-  hears(server: boolean): void {
-    if (server) {
-      clearTimeout(this.silence);
-      this.silence = undefined;
-    } else this.silence ??= window.setTimeout(() => this.held?.call.stopScreen(), 30_000);
+  /** A word of the server. "alive" also says that nothing changed, unless this window still has to ask what did. */
+  hears(word: string): void {
+    if (word === "changed") this.news = performance.now();
+    else if (this.asked >= this.news) this.trust(performance.now());
+  }
+
+  /** What this window knew at this moment was true. If that is long ago, somebody else may show a screen by now. */
+  private trust(moment: number): void {
+    if (moment < this.sure) return;
+    this.sure = moment;
+    clearTimeout(this.doubt);
+    this.doubt = window.setTimeout(() => this.held?.call.stopScreen(), moment + 30_000 - performance.now());
   }
 
   hangUp(): void {
@@ -161,13 +175,18 @@ export class Phone {
       else this.fail(held, "network");
     }, {
       take: async (to, from) => {
+        const asked = performance.now();
         const answer = await ask(this.device, `/api/calls/${held.id}/show`, { page, from, to });
+        if (typeof answer !== "string") {
+          held.turn = performance.now();
+          this.trust(asked);
+        }
         void this.refresh();
         return typeof answer !== "string" ? "mine" : answer === "refused" ? "taken" : "unknown";
       },
       giveBack: (from) => void ask(this.device, `/api/calls/${held.id}/show`, { page, from }),
     });
-    const held: Held = { person, id, from, known: Infinity, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
+    const held: Held = { person, id, from, known: Infinity, turn: 0, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
     this.held = held;
     this.problem = undefined;
     this.changed();

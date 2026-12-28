@@ -1,6 +1,6 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { documentTitle } from "../playwright.config";
-import { aliceAndBob, button, call, everybodyLeaves, heard, line, pair } from "./people";
+import { aliceAndBob, button, call, everybodyLeaves, heard, line, look, pair } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -167,6 +167,9 @@ const watchCaptures = (page: Page) => page.evaluate(() => {
 const captures = (page: Page) => page.evaluate(() => (window as any).captures.map((track: MediaStreamTrack) => track.readyState));
 const sharing = (page: Page) => page.getByText("You’re sharing your screen");
 
+/** The account that has the turn, as the server knows it. */
+const presenter = (page: Page) => page.evaluate(async () => (await (await fetch("/api/home")).json()).call.presenter);
+
 /** Holds the page's requests for a turn, or the answers to them, until the returned function is called. */
 async function hold(page: Page, what: "requests" | "answers") {
   let release = () => {};
@@ -174,6 +177,7 @@ async function hold(page: Page, what: "requests" | "answers") {
   let arrived = () => {};
   const held = new Promise<void>((resolve) => (arrived = resolve));
   await page.route("**/api/calls/*/show", async (route) => {
+    if (!route.request().postDataJSON().to) return route.continue(); // it gives the turn back
     if (what === "requests") {
       arrived();
       await released;
@@ -188,6 +192,25 @@ async function hold(page: Page, what: "requests" | "answers") {
     release();
     await page.unrouteAll({ behavior: "wait" });
   } };
+}
+
+/** Before a call: LiveKit can be made to hear late what the page says, for example that a screen is gone. */
+async function slowLiveKit(page: Page) {
+  const waiting: (string | Buffer)[] = [];
+  let late = false;
+  let send = (_: string | Buffer) => {};
+  await page.routeWebSocket(/\/rtc/, (socket) => {
+    const server = socket.connectToServer();
+    send = (message) => server.send(message);
+    socket.onMessage((message) => late ? void waiting.push(message) : send(message));
+  });
+  return {
+    wait: () => void (late = true),
+    goOn: () => {
+      late = false;
+      for (const message of waiting.splice(0)) send(message);
+    },
+  };
 }
 
 test("two people take turns", async ({ browser }) => {
@@ -270,37 +293,81 @@ test("an answer that comes late does not bring an old screen back", async ({ bro
 
 test("an old screen that LiveKit still has is not taken for the new one", async ({ browser }) => {
   const [alice, bob] = await aliceAndBob(browser);
-  // LiveKit hears late what her page says: that the first screen is gone, and that there is a second one.
-  let late = false;
-  let goOn = () => {};
-  await alice.routeWebSocket(/\/rtc/, (socket) => {
-    const server = socket.connectToServer();
-    const waiting: (string | Buffer)[] = [];
-    socket.onMessage((message) => late ? void waiting.push(message) : server.send(message));
-    goOn = () => {
-      late = false;
-      for (const message of waiting.splice(0)) server.send(message);
-    };
-  });
+  const livekit = await slowLiveKit(alice);
   await call(alice, bob);
   await openDocument(alice);
   await show(alice);
   await expect(screen(bob)).toBeVisible();
-  late = true;
+  livekit.wait(); // that the first screen is gone, and that there is a second one
   await button(alice, "Stop showing").click();
   await expect(screen(bob)).toHaveCount(0);
   await show(alice);
   await expect(sharing(alice)).toBeVisible();
   await bob.waitForTimeout(1000);
   await expect(screen(bob)).toHaveCount(0);
-  goOn();
+  livekit.goOn();
   await expect(screen(bob)).toBeVisible();
 });
 
-test("a lost answer does not matter, and a window that closes meanwhile is not shown", async ({ browser }) => {
+test("a screen that was replaced does not come back", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  const livekit = await slowLiveKit(alice);
+  await call(alice, bob);
+  await openDocument(alice);
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  livekit.wait(); // that her screen is gone
+
+  // Bob hears late what was true before he took over, and nothing after that.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let homes = 0;
+  await bob.route("**/api/home", async (route) => {
+    if (homes++) return route.abort();
+    const response = await route.fetch();
+    await released;
+    await route.fulfill({ response });
+  });
+  await look(bob);
+  await expect.poll(() => homes).toBe(1);
+  await show(bob);
+  await expect(sharing(bob)).toBeVisible();
+  await button(bob, "Stop showing").click();
+  await expect(sharing(bob)).toHaveCount(0);
+  await expect(screen(bob)).toHaveCount(0);
+  release();
+  await expect.poll(() => homes).toBeGreaterThan(1);
+  await bob.waitForTimeout(500);
+  await expect(screen(bob)).toHaveCount(0);
+  await show(bob); // his page still knows whose screen was the last one
+  await expect(sharing(bob)).toBeVisible();
+});
+
+for (const how of ["the window closes", "the person stops"]) {
+  test(`if ${how} before the server gives the turn, nobody has it`, async ({ browser }) => {
+    const [alice, bob] = await pair(browser);
+    const letter = await openDocument(alice);
+    await watchCaptures(alice);
+    const requests = await hold(alice, "requests");
+    await show(alice);
+    await requests.held;
+    await expect(sharing(alice)).toHaveCount(0);
+    if (how === "the person stops") await button(alice, "Stop showing").click();
+    else await letter.close();
+    await expect.poll(() => captures(alice)).toEqual(["ended"]);
+    await expect(button(alice, "Show my screen")).toBeVisible();
+    const taken = alice.waitForResponse("**/api/calls/*/show");
+    await requests.release();
+    await taken;
+    await expect.poll(() => presenter(bob)).toBeUndefined();
+    await expect(screen(bob)).toHaveCount(0);
+    await expect(sharing(alice)).toHaveCount(0);
+  });
+}
+
+test("a lost answer does not matter", async ({ browser }) => {
   const [alice, bob] = await pair(browser);
-  const letter = await openDocument(alice);
-  await watchCaptures(alice);
+  await openDocument(alice);
   await alice.route("**/api/calls/*/show", async (route) => {
     await route.fetch();
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -310,19 +377,7 @@ test("a lost answer does not matter, and a window that closes meanwhile is not s
   await expect(screen(bob)).toBeVisible();
   await alice.waitForTimeout(1500);
   await expect(screen(bob)).toBeVisible();
-  await button(alice, "Stop showing").click();
-  await expect(screen(bob)).toHaveCount(0);
-
-  const requests = await hold(alice, "requests");
-  await show(alice);
-  await requests.held;
-  await letter.close();
-  await expect.poll(() => captures(alice)).toEqual(["ended", "ended"]);
-  await requests.release();
-  await openDocument(alice);
-  await show(bob);
-  await expect(screen(alice, "Bob")).toBeVisible();
-  await expect(sharing(alice)).toHaveCount(0);
+  await expect(sharing(alice)).toBeVisible();
 });
 
 test("a broken connection and a reload end the showing for good", async ({ browser }) => {
@@ -386,7 +441,7 @@ test("a presenter whom LiveKit lost leaves no still picture", async ({ browser }
   await expect(screen(bob)).toBeVisible();
 });
 
-test("without the server a screen is not shown for long", async ({ browser }) => {
+for (const how of ["a broken line", "a silent line", "no answers"]) test(`with ${how} a screen is not shown for long`, async ({ browser }) => {
   const [alice, bob] = await aliceAndBob(browser);
   await alice.clock.install();
   const net = await line(alice);
@@ -395,12 +450,41 @@ test("without the server a screen is not shown for long", async ({ browser }) =>
   await openDocument(alice);
   await show(alice);
   await expect(screen(bob)).toBeVisible();
-  await net.disconnect();
-  await alice.clock.fastForward(20_000);
+  net.mute();
+  // In small steps: LiveKit has a clock of its own, and takes a big one for a broken connection.
+  const pass = async (seconds: number) => {
+    for (let i = 0; i < seconds; i += 5) {
+      await alice.clock.fastForward(5000);
+      await alice.waitForTimeout(100);
+    }
+  };
+  const alive = async () => {
+    net.say("alive");
+    await alice.waitForTimeout(200);
+  };
+  // As long as the server says that nothing changed, all is well.
+  for (let i = 0; i < 3; i++) {
+    await pass(20);
+    await alive();
+  }
+  if (how === "a broken line") await net.disconnect();
+  if (how === "no answers") {
+    await alice.route("**/api/home", (route) => route.abort());
+    net.say("changed");
+  }
+  await pass(20);
+  if (how === "no answers") await alive();
   expect(await captures(alice)).toEqual(["live"]);
-  await alice.clock.fastForward(11_000);
+  await pass(15);
   await expect.poll(() => captures(alice)).toEqual(["ended"]);
   await expect(screen(bob)).toHaveCount(0);
+  if (how !== "no answers") return;
+  await show(alice); // the server gives her the turn, and then she hears nothing again
+  await expect(sharing(alice)).toBeVisible();
+  await pass(20);
+  expect(await captures(alice)).toEqual(["ended", "live"]);
+  await pass(15);
+  await expect.poll(() => captures(alice)).toEqual(["ended", "ended"]);
 });
 
 /** Where the reader is: how large a point of the document appears, and what is in the middle of the view, from 0 to 1. */
