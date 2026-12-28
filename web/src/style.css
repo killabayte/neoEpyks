@@ -633,9 +633,8 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 .viewer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
-  grid-template-areas: "info info info" "document document document"
-                       "presenting presenting presenting" "tools actions roster";
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "info info info" "document document document" "tools actions roster";
 }
 
 .document {
@@ -689,7 +688,6 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 .viewer .full { top: max(4px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
 .tools { grid-area: tools; justify-content: start; gap: 6px; padding-left: 12px; }
 .tools .step .icon { stroke-width: 2.5; padding: calc(var(--disc) * .21 - 2px); }
-.viewer .presenting { grid-area: presenting; padding-block: 6px; font-size: 1rem; }
 .viewer .actions { grid-area: actions; padding-block: 9px; }
 
 .roster {
@@ -734,7 +732,7 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 @media (max-width: 620px) {
   .viewer {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas: "info roster" "document document" "presenting presenting" "tools actions";
+    grid-template-areas: "info roster" "document document" "tools actions";
   }
   .viewer .call-info { font-size: .94rem; padding: 4px 0 4px 10px; max-height: 88px; }
   .viewer .call-info:has(time + p) time { display: none; }
@@ -750,21 +748,13 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .viewer .actions { padding-block: 0; }
 }
 
-@media (max-width: 620px) and (orientation: portrait) {
-  .viewer:has(.presenting) .call-info { min-height: 48px; max-height: 64px; padding-block: 2px; }
-  .viewer:has(.presenting) .full { top: env(safe-area-inset-top); }
-  .viewer:has(.presenting) .actions { padding-block: 1px; }
-  .viewer .presenting { padding-block: 5px; }
-}
-
 /* With the controls at the side there is no obstruction at either edge of the page. */
 @media (orientation: landscape) and (max-height: 530px) {
   .viewer {
     grid-template-columns: minmax(0, 1fr) 54px 54px;
-    grid-template-rows: 52px 52px minmax(0, 1fr) auto auto auto;
+    grid-template-rows: 52px 52px minmax(0, 1fr) auto auto;
     grid-template-areas: "document whole full" "document smaller larger"
-                         "document info info" "document roster roster"
-                         "document presenting presenting" "document actions actions";
+                         "document info info" "document roster roster" "document actions actions";
   }
   .viewer .tools { display: contents; }
   .tools button { place-self: center; }
@@ -773,14 +763,13 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .tools .enlarge { grid-area: larger; }
   .tools .whole { grid-area: whole; }
   .viewer .call-info { text-align: center; font-size: .85rem; padding: 2px; min-height: 0; max-height: none; }
-  .viewer .call-info p:not(.source) .icon, .viewer:has(.presenting) time { display: none; }
+  .viewer .call-info p:not(.source) .icon { display: none; }
   .viewer .source { white-space: normal; max-height: 2.5em; }
   .roster { margin: 0; justify-content: safe center; padding-block: 7px; }
   .viewer .actions { justify-content: center; gap: 6px; padding: 2px 0 4px; }
-  /* If both people share, fit Stop alongside Mute and Leave. */
-  .viewer:has(.stop) { grid-template-columns: minmax(0, 1fr) 72px 72px; }
-  .viewer .actions:has(.stop) { gap: 0; }
-  .viewer .presenting { flex-direction: column; gap: 3px; padding: 5px 4px; font-size: .9rem; }
+  /* A browser that can only watch has two buttons here. */
+  .viewer:has(> .actions > :nth-child(3)) { grid-template-columns: minmax(0, 1fr) 72px 72px; }
+  .viewer .actions:has(> :nth-child(3)) { gap: 0; }
 }
 
 @media (forced-colors: active) {

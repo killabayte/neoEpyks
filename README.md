@@ -45,7 +45,7 @@ The green button in a conversation calls. It rings for 30 seconds on every page 
 
 Calls ring only while the page is open, and a browser may keep a page silent until somebody has clicked in it once. A restart of the server ends all calls, without a line about them.
 
-**Show my screen** opens the browser's own picker: choose the window with the document. On macOS the system may first ask you to allow the browser to record the screen. A browser without screen capture, today for example Chrome on Android, can only watch ([browser support](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia#browser_compatibility)).
+**Show my screen** opens the browser's own picker: choose the window with the document. One screen is shown at a time. If the other person is showing theirs, yours takes its place, and they can take over again in the same way. If the page of the person who shows is loaded again or loses its connection, their screen is not shown any more until they press the button again. On macOS the system may first ask you to allow the browser to record the screen. A browser without screen capture, today for example Chrome on Android, can only watch ([browser support](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia#browser_compatibility)).
 
 The reader can enlarge the document with the buttons, with two fingers or with Ctrl and the wheel, move it with a finger, the mouse or the scroll bars, and fill the whole screen where the browser supports it.
 

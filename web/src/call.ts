@@ -1,4 +1,5 @@
 import {
+  ConnectionQuality,
   DisconnectReason,
   Room,
   RoomEvent,
@@ -10,6 +11,7 @@ import {
   type Participant,
   type RemoteTrack,
 } from "livekit-client";
+import { random } from "./household";
 
 export interface Person {
   id: string;
@@ -25,8 +27,8 @@ export interface SharedScreen {
   video: MediaStreamTrack;
 }
 
-/** My own screen. "unsupported": this browser cannot capture one. */
-export type MyScreen = "off" | "on" | "failed" | "unsupported";
+/** My own screen. "asking": captured, but nobody sees it yet. "unsupported": this browser cannot capture one. */
+export type MyScreen = "off" | "asking" | "on" | "failed" | "unsupported";
 
 export type CallView =
   | { phase: "connecting" }
@@ -41,6 +43,26 @@ export type CallView =
       myScreen: MyScreen;
     };
 
+/** One press on "Show my screen", until that screen is gone. */
+interface Showing {
+  id: string;
+  /** The last screen that was shown when the person pressed the button. If another one begins meanwhile, that one wins. */
+  after: string;
+  capture?: LocalTrack;
+  /** Ends the wait for the server's answer. */
+  settle?: (turn: Turn) => void;
+  /** The server gave this person the turn, so the others may see the screen. */
+  mine: boolean;
+}
+
+type Turn = "mine" | "taken" | "unknown";
+
+/** Asks the server for the turn, or gives it back. */
+export interface Turns {
+  take(show: string, after: string): Promise<Turn>;
+  giveBack(show: string): void;
+}
+
 /** The sound and the screens of one call. The pages only see CallView and never touch LiveKit. */
 export class Call {
   view: CallView = { phase: "connecting" };
@@ -50,16 +72,20 @@ export class Call {
   #joined = false;
   #since = 0;
   #reconnecting = false;
-  /** Screens of the others. LiveKit still lists a track while it announces that the track is gone. */
-  #screens = new Map<RemoteTrack, SharedScreen>();
+  /** Screens of the others by the ID of their showing. LiveKit still lists a track while it announces that it is gone. */
+  #screens = new Map<string, SharedScreen & { track: RemoteTrack; person: Participant }>();
+  /** What the server said last: the last screen that was shown, and whether the other person shows it now. */
+  latest = "";
+  #watching = false;
   #choosing = false;
-  #capture: LocalTrack | undefined;
+  #showing: Showing | undefined;
   #captureFailed = false;
 
   /** lost: the connection broke for good, or another window of this browser took the call over. */
   constructor(
     private readonly changed: () => void,
     private readonly lost: (elsewhere: boolean) => void,
+    private readonly turns: Turns,
   ) {}
 
   /** Asks for the microphone. Must begin in the click handler: browsers tie it and the sound to a user's action. */
@@ -113,57 +139,93 @@ export class Call {
   /** Must run in the click handler: the browser opens its picker only after a user's action. */
   async showScreen(): Promise<void> {
     const room = this.#room;
-    if (!room || this.#choosing || this.#capture) return;
+    if (!room || this.#choosing || this.#showing) return;
+    const showing: Showing = { id: random(16), after: this.latest, mine: false };
+    // Whatever ends the showing removes it from here, and each step below looks whether it is still there.
+    const over = () => this.#showing !== showing;
+    this.#showing = showing;
     this.#choosing = true;
     this.#captureFailed = false;
     this.#showLive();
-    let capture: LocalTrack | undefined;
     try {
-      [capture] = await room.localParticipant.createScreenTracks({
+      const [capture] = await room.localParticipant.createScreenTracks({
         video: { displaySurface: "window" },
         selfBrowserSurface: "exclude",
         // Sharp letters matter, smooth movement does not.
         contentHint: "detail",
         resolution: { width: 1920, height: 1080, frameRate: 15 },
+      }).finally(() => (this.#choosing = false));
+      if (over()) return capture?.stop();
+      if (!capture) return this.#end(showing);
+      showing.capture = capture;
+      capture.on(TrackEvent.Ended, () => this.#end(showing));
+      this.#showLive();
+
+      const turn = await new Promise<Turn>((resolve) => {
+        showing.settle = resolve;
+        void this.turns.take(showing.id, showing.after).then((turn) => {
+          if (turn === "mine" && this.latest === showing.after) {
+            this.latest = showing.id;
+            this.#watching = false;
+            this.#showLive();
+          }
+          // The capture ended meanwhile, perhaps before the server gave it the turn.
+          if (turn !== "taken" && over()) this.turns.giveBack(showing.id);
+          resolve(turn);
+        });
       });
-      // While the picker was open the call may have ended, or somebody else may have started.
-      if (!capture || this.#room !== room || this.#screens.size > 0) return capture?.stop();
-      this.#capture = capture;
-      capture.on(TrackEvent.Ended, () => this.stopScreen());
+      if (over() || turn !== "mine") return this.#end(showing, turn === "unknown");
+      showing.mine = true;
       this.#showLive();
-      // Only the full size. By default LiveKit adds a half-size copy, and on a dip in bandwidth
-      // the browser sends just that one for many seconds: nobody can read it.
-      await room.localParticipant.publishTrack(capture, { simulcast: false });
-      // It may have been stopped before it was published.
-      if (this.#capture !== capture) await room.localParticipant.unpublishTrack(capture);
+      // The others find it by its name. Only the full size: by default LiveKit adds a half-size copy, and on a dip in
+      // bandwidth the browser sends just that one for many seconds, and nobody can read it.
+      await room.localParticipant.publishTrack(capture, { name: showing.id, simulcast: false });
+      // It may have ended before it was published.
+      if (over()) await room.localParticipant.unpublishTrack(capture);
     } catch (error) {
-      capture?.stop();
-      // Stopped or left in the meantime: nothing to report.
-      if (this.#room !== room || this.#capture !== capture) return;
-      this.#capture = undefined;
-      this.#captureFailed = !cancelled(error);
-      this.#showLive();
-    } finally {
-      this.#choosing = false;
+      this.#end(showing, !cancelled(error));
     }
   }
 
-  /** Also runs when the shared window is closed or the browser's own button ends the capture. */
   stopScreen(): void {
-    const capture = this.#capture;
-    if (!capture) return;
-    this.#capture = undefined;
-    capture.stop();
-    // If it is still being published, showScreen() deals with the outcome.
-    this.#room?.localParticipant.unpublishTrack(capture).catch(() => {});
+    if (this.#showing) this.#end(this.#showing);
+  }
+
+  /** What the server says about the turns. The IDs never come back, so an ID that is neither old nor new is a later one. */
+  follow(show: string, presenter: "me" | "other" | undefined): void {
+    this.latest = show;
+    this.#watching = presenter === "other";
+    const showing = this.#showing;
+    // The request for it reached the server after this page had given up.
+    if (presenter === "me" && show !== showing?.id) this.turns.giveBack(show);
+    if (showing && show !== showing.after) {
+      if (show === showing.id && presenter === "me") showing.settle?.("mine"); // perhaps the answer got lost
+      else this.#end(showing);
+    }
+    this.#showLive();
+  }
+
+  /** Also runs when the shared window is closed or the browser's own button ends the capture. */
+  #end(showing: Showing, failed = false): void {
+    if (this.#showing !== showing) return;
+    this.#showing = undefined;
+    this.#captureFailed = failed;
+    showing.settle?.("taken");
+    const { capture } = showing;
+    if (capture) {
+      capture.stop();
+      this.turns.giveBack(showing.id);
+      // If it is still being published, showScreen() deals with the outcome.
+      this.#room?.localParticipant.unpublishTrack(capture).catch(() => {});
+    }
     this.#showLive();
   }
 
   leave(): void {
     this.#over = true;
     this.#microphone?.stop();
-    this.#capture?.stop();
-    this.#capture = undefined;
+    this.#showing?.capture?.stop();
+    this.#showing = undefined;
     this.#screens.clear();
     const room = this.#room;
     this.#room = undefined;
@@ -178,21 +240,26 @@ export class Call {
       RoomEvent.ActiveSpeakersChanged,
       RoomEvent.TrackMuted,
       RoomEvent.TrackUnmuted,
+      RoomEvent.ConnectionQualityChanged,
     ] as const) {
       room.on(event, update);
     }
-    room.on(RoomEvent.TrackSubscribed, (track, _, person) => {
+    room.on(RoomEvent.TrackSubscribed, (track, { trackName }, person) => {
       if (track.kind === Track.Kind.Audio) document.body.append(track.attach());
-      else if (this.#room === room) this.#screens.set(track, { name: nameOf(person), video: track.mediaStreamTrack });
+      else if (this.#room === room) {
+        this.#screens.set(trackName, { name: nameOf(person), video: track.mediaStreamTrack, track, person });
+      }
       update();
     });
-    room.on(RoomEvent.TrackUnsubscribed, (track) => {
+    room.on(RoomEvent.TrackUnsubscribed, (track, { trackName }) => {
       for (const element of track.detach()) element.remove();
-      this.#screens.delete(track);
+      if (this.#screens.get(trackName)?.track === track) this.#screens.delete(trackName);
       update();
     });
     room.on(RoomEvent.Reconnecting, () => {
       this.#reconnecting = true;
+      // LiveKit would show the screen again by itself later. That needs a new action of the person.
+      this.stopScreen();
       update();
     });
     room.on(RoomEvent.Reconnected, () => {
@@ -218,14 +285,17 @@ export class Call {
       speaking: p.isSpeaking && p.isMicrophoneEnabled,
       muted: !p.isMicrophoneEnabled,
     });
+    const screen = this.#watching && !this.#showing?.mine ? this.#screens.get(this.latest) : undefined;
     this.#show({
       phase: "live",
       people: [room.localParticipant, ...room.remoteParticipants.values()].map(person),
       muted: !room.localParticipant.isMicrophoneEnabled,
       reconnecting: this.#reconnecting,
       since: this.#since,
-      screen: this.#screens.values().next().value,
-      myScreen: this.#capture ? "on" : !canCapture ? "unsupported" : this.#captureFailed ? "failed" : "off",
+      // When LiveKit loses somebody, the picture stands still for a while before the track is gone.
+      screen: screen?.person.connectionQuality === ConnectionQuality.Lost ? undefined : screen,
+      myScreen: this.#showing?.mine ? "on" : this.#showing?.capture ? "asking"
+        : !canCapture ? "unsupported" : this.#captureFailed ? "failed" : "off",
     });
   }
 

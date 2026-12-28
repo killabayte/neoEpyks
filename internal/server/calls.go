@@ -15,6 +15,7 @@ import (
 var (
 	errNoCall    = errors.New("there is no such call for this device")
 	errElsewhere = errors.New("this person is in another call")
+	errOtherTurn = errors.New("another screen was shown meanwhile")
 )
 
 // calls are the calls that ring or run now, each under both of its accounts, so nobody can be in two. They live in
@@ -30,6 +31,9 @@ type call struct {
 	caller, callee side
 	began          time.Time
 	answered       time.Time // zero while it rings
+	// The last screen that was shown, also after it stopped: what somebody began before it can never win any more.
+	show      string
+	presenter *side // who shows it now
 }
 
 // side is one of the two people. While it rings, only the account of the callee is known.
@@ -63,10 +67,16 @@ type callView struct {
 	Incoming bool   `json:"incoming"`
 	Answered bool   `json:"answered"`
 	Page     string `json:"page,omitempty"` // the window of this device that holds the call
+	Show     string `json:"show"`
+	// The account that shows its screen.
+	Presenter string `json:"presenter,omitempty"`
 }
 
 func (c *call) view(me store.Session) *callView {
-	view := callView{ID: c.id, Person: c.callee.account, Answered: !c.answered.IsZero(), Page: c.of(me).page}
+	view := callView{ID: c.id, Person: c.callee.account, Answered: !c.answered.IsZero(), Page: c.of(me).page, Show: c.show}
+	if c.presenter != nil {
+		view.Presenter = c.presenter.account
+	}
 	if me.ID == c.callee.account {
 		view.Person, view.Incoming = c.caller.account, true
 	}
@@ -176,6 +186,9 @@ func (p people) joinCall(w http.ResponseWriter, r *http.Request, me store.Sessio
 		if c.answered.IsZero() && my == &c.callee {
 			return nil, errNoCall
 		}
+		if my.page != page && c.presenter == my {
+			c.presenter = nil // the other window was showing
+		}
 		my.take(me, page)
 		if c.answered.IsZero() {
 			return struct{}{}, nil
@@ -210,6 +223,42 @@ func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
 		p.tell(c)
 	}
 	answer(w, result, err)
+}
+
+// showScreen decides whose turn it is. A page asks after its person chose a window and before it shows it. From is the
+// screen that this person saw last, or that nobody showed one yet: if another one began meanwhile, that one wins. To is the
+// new one, and nothing if this page stops the screen From.
+func (p people) showScreen(w http.ResponseWriter, r *http.Request, me store.Session) {
+	var body struct{ Page, From, To string }
+	if !read(w, r, &body) {
+		return
+	}
+	if body.To != "" && !randomID.MatchString(body.To) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	p.calls.mu.Lock()
+	c, my, err := p.calls.find(r.PathValue("call"), me)
+	if err == nil && (c.answered.IsZero() || my.page != body.Page) {
+		err = errNoCall
+	}
+	switch {
+	case err != nil:
+	case body.To == "":
+		if c.presenter == my && c.show == body.From {
+			c.presenter = nil
+		}
+	case c.show == body.To && c.presenter == my: // the answer got lost
+	case c.show == body.From && c.show != body.To:
+		c.show, c.presenter = body.To, my
+	default:
+		err = errOtherTurn
+	}
+	p.calls.mu.Unlock()
+	if err == nil {
+		p.tell(c)
+	}
+	answer(w, struct{}{}, err)
 }
 
 // endCall cancels, declines or hangs up, whatever the moment makes of it. A call that is over stays over, and one that

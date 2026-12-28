@@ -82,7 +82,7 @@ func answer(w http.ResponseWriter, body any, err error) {
 	switch {
 	case errors.Is(err, store.ErrNoRoom), errors.Is(err, store.ErrNoAccount), errors.Is(err, errNoCall):
 		w.WriteHeader(http.StatusNotFound)
-	case errors.Is(err, store.ErrConflict), errors.Is(err, errElsewhere):
+	case errors.Is(err, store.ErrConflict), errors.Is(err, errElsewhere), errors.Is(err, errOtherTurn):
 		w.WriteHeader(http.StatusConflict)
 	case err != nil:
 		fail(w, "conversation", err)

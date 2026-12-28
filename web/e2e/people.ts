@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { expect, type Browser, type BrowserContextOptions, type Page, type WebSocketRoute } from "@playwright/test";
+import { expect, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type WebSocketRoute } from "@playwright/test";
 import { db, site } from "../playwright.config";
 
 /** Runs a command of the operator. */
@@ -10,9 +10,19 @@ export const invite = (...options: string[]) => neod("invite", "-db", db, "-url"
 export const listed = (file: string, name: string) =>
   neod("revoke", "-db", file).split("\n").map((line) => line.split(/\s+/)).find(([first]) => first === name)!;
 
+/** What went wrong in the pages without anybody noticing. */
+const errors = new Set<string>();
+
+/** A browser of its own. */
+export async function fresh(browser: Browser, options?: BrowserContextOptions): Promise<BrowserContext> {
+  const context = await browser.newContext(options);
+  context.on("weberror", (event) => errors.add(String(event.error())));
+  return context;
+}
+
 /** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), and its tones. */
 export async function enter(browser: Browser, link: string, name: string, options: BrowserContextOptions = {}): Promise<Page> {
-  const context = await browser.newContext({ permissions: ["microphone"], ...options });
+  const context = await fresh(browser, { permissions: ["microphone"], ...options });
   await context.addInitScript(() => {
     const all: RTCPeerConnection[] = ((window as any).connections = []);
     window.RTCPeerConnection = class extends RTCPeerConnection {
@@ -103,10 +113,15 @@ export async function call(alice: Page, bob: Page): Promise<void> {
   for (const page of [alice, bob]) await expect(page.locator("main:not(.ringing) .people li")).toHaveCount(2);
 }
 
-/** Two people in one call. The options describe Bob's device. */
-export async function pair(browser: Browser, options?: BrowserContextOptions): Promise<[alice: Page, bob: Page]> {
+/** Alice and Bob, before a call. The options describe Bob's device. */
+export function aliceAndBob(browser: Browser, options?: BrowserContextOptions): Promise<[alice: Page, bob: Page]> {
   const tag = Math.random().toString(36).slice(2, 8);
-  const both = await couple(browser, `Alice ${tag}`, `Bob ${tag}`, options);
+  return couple(browser, `Alice ${tag}`, `Bob ${tag}`, options);
+}
+
+/** Alice and Bob in one call. */
+export async function pair(browser: Browser, options?: BrowserContextOptions): Promise<[alice: Page, bob: Page]> {
+  const both = await aliceAndBob(browser, options);
   await call(...both);
   return both;
 }
@@ -131,4 +146,7 @@ export async function heard(page: Page): Promise<number> {
 /** Tests in one worker share the browser: a forgotten document would be offered to the next test. */
 export async function everybodyLeaves({ browser }: { browser: Browser }): Promise<void> {
   await Promise.all(browser.contexts().map((context) => context.close()));
+  const found = [...errors];
+  errors.clear();
+  expect(found).toEqual([]);
 }

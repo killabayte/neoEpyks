@@ -49,7 +49,7 @@ export function Screen({ call, name, me, hangUp }: { call: Call; name: string; m
       const { screen, myScreen, people } = view;
       const peer = people.find((person) => !person.me);
       const waiting = !peer && !screen;
-      const canShow = !screen && (myScreen === "off" || myScreen === "failed");
+      const canShow = myScreen === "off" || myScreen === "failed";
       const mic = view.muted ? t.unmute : t.mute;
       const roster = (
         <ul class={screen ? "roster" : "people"} role="list">
@@ -97,7 +97,7 @@ export function Screen({ call, name, me, hangUp }: { call: Call; name: string; m
                 <Icon name="share" />
               </button>
             )}
-            {myScreen === "on" && (
+            {(myScreen === "on" || myScreen === "asking") && (
               <button class="round stop" aria-label={t.stopScreen} title={t.stopScreen} onClick={() => call.stopScreen()}>
                 <Icon name="stop" />
               </button>

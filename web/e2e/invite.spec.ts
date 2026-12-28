@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { db, keys } from "../playwright.config";
-import { button, enter, everybodyLeaves, invite, listed, look, neod } from "./people";
+import { button, enter, everybodyLeaves, fresh, invite, listed, look, neod } from "./people";
 
 test.afterEach(everybodyLeaves);
 
 /** A link in a browser of its own. */
 async function open(browser: Browser, link: string): Promise<Page> {
-  const page = await (await browser.newContext()).newPage();
+  const page = await (await fresh(browser)).newPage();
   await page.goto(link);
   return page;
 }

@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { button, contact, couple, enter, everybodyLeaves, heard, invite, line, listed, look, messages, pair, write } from "./people";
+import { button, contact, couple, enter, everybodyLeaves, fresh, heard, invite, line, listed, look, messages, pair, write } from "./people";
 import { db } from "../playwright.config";
 
 // Nobody calls look() here: calls appear by themselves.
@@ -115,6 +115,26 @@ test("both call each other at the same moment and talk", async ({ browser }) => 
   for (const page of [one, two]) await expect.poll(() => heard(page)).toBeGreaterThan(0.0001);
   await button(one, "Hang up").click();
   for (const page of [one, two]) await expect(messages(page)).toHaveText(["Today", /^Call ·/]);
+});
+
+test("news that come before the server knows the call do no harm", async ({ browser }) => {
+  const [alice, bob] = await couple(browser, "Alice early", "Bob early");
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await alice.route("**/api/calls", async (route) => {
+    await released;
+    await route.continue();
+  });
+  await button(alice, "Call").click();
+  await expect(alice.getByText("Connecting")).toBeVisible();
+  for (let i = 0; i < 3; i++) {
+    const news = alice.waitForResponse("**/api/home");
+    await look(alice);
+    await news;
+  }
+  release();
+  await button(bob, "Answer").click();
+  for (const page of [alice, bob]) await expect(page.locator("main:not(.ringing) .people li")).toHaveCount(2);
 });
 
 test("without a microphone nobody rings and nobody waits", async ({ browser }) => {
@@ -356,7 +376,8 @@ test("a call that cannot connect is explained and ends", async ({ browser }) => 
   await expect(messages(one)).toHaveText(["Today", /^Call ·/]);
 });
 
-test("the page without a link asks for one", async ({ page }) => {
+test("the page without a link asks for one", async ({ browser }) => {
+  const page = await (await fresh(browser)).newPage();
   await page.goto("/");
   await expect(page.getByRole("heading")).toHaveText("This page needs a link");
 });

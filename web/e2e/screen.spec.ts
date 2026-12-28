@@ -1,6 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request, type Route, type WebSocketRoute } from "@playwright/test";
 import { documentTitle } from "../playwright.config";
-import { button, call, everybodyLeaves, heard, pair } from "./people";
+import { aliceAndBob, button, call, everybodyLeaves, fresh, heard, line, look, pair } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -22,7 +22,7 @@ async function show(owner: Page): Promise<void> {
   await button(owner, "Show my screen").click();
 }
 
-const screen = (page: Page) => page.getByLabel(/^Alice \w+’s screen$/);
+const screen = (page: Page, of = "Alice") => page.getByLabel(new RegExp(`^${of} \\w+’s screen$`));
 
 /** The latest frame that arrived, as a data URL. */
 const frame = (page: Page) =>
@@ -59,7 +59,8 @@ const blur = (blank: Page, picture: string, original: string) =>
     [picture, original],
   );
 
-test("a document can be read on the other side", async ({ browser, page: blank }) => {
+test("a document can be read on the other side", async ({ browser }) => {
+  const blank = await (await fresh(browser)).newPage();
   const [alice, bob] = await pair(browser);
   const letter = await openDocument(alice);
   const original = `data:image/png;base64,${(await letter.screenshot()).toString("base64")}`;
@@ -75,8 +76,6 @@ test("a document can be read on the other side", async ({ browser, page: blank }
     return sent.filter((r) => r.kind === "video").map((r) => r.frameWidth);
   });
   expect(sizes).toEqual([1920]);
-  // One presenter at a time.
-  await expect(button(bob, "Show my screen")).toHaveCount(0);
 });
 
 const endings: [string, (alice: Page, letter: Page) => Promise<void>][] = [
@@ -153,6 +152,412 @@ test("a browser that cannot capture explains it", async ({ browser }) => {
   await call(alice, bob);
   await expect(bob.getByText("You can view shared screens here.")).toBeVisible();
   await expect(button(bob, "Show my screen")).toHaveCount(0);
+});
+
+/** Remembers the captures that the page began. */
+const watchCaptures = (page: Page) => page.evaluate(() => {
+  const all: MediaStreamTrack[] = ((window as any).captures = []);
+  const devices = navigator.mediaDevices;
+  const pick = devices.getDisplayMedia.bind(devices);
+  devices.getDisplayMedia = async (options) => {
+    const stream = await pick(options);
+    all.push(...stream.getTracks());
+    return stream;
+  };
+});
+const captures = (page: Page) => page.evaluate(() => (window as any).captures.map((track: MediaStreamTrack) => track.readyState));
+const sharing = (page: Page) => page.getByText("You’re sharing your screen");
+
+/** The account that has the turn, and the last screen that was shown, as the server knows them. */
+const presenter = (page: Page) => page.evaluate(async () => (await (await fetch("/api/home")).json()).call.presenter);
+const latest = (page: Page) => page.evaluate(async () => (await (await fetch("/api/home")).json()).call.show);
+
+/** Holds the page's requests for a turn, or the answers to them, until the returned function is called. */
+async function hold(page: Page, what: "requests" | "answers") {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let arrived = () => {};
+  const held = new Promise<void>((resolve) => (arrived = resolve));
+  let done = () => {};
+  const handled = new Promise<void>((resolve) => (done = resolve));
+  const handler = async (route: Route) => {
+    if (!route.request().postDataJSON().to) return route.continue(); // it gives the turn back
+    const response = what === "answers" ? await route.fetch() : undefined;
+    arrived();
+    await released;
+    await (response ? route.fulfill({ response }) : route.continue());
+    done();
+  };
+  await page.route("**/api/calls/*/show", handler);
+  return { held, release: async () => {
+    release();
+    await handled;
+    await page.unroute("**/api/calls/*/show", handler);
+  } };
+}
+
+/** Before a call: LiveKit can be made to hear late what the page says, for example that a screen is gone. */
+async function slowLiveKit(page: Page) {
+  const waiting: (string | Buffer)[] = [];
+  let late = false;
+  let send = (_: string | Buffer) => {};
+  await page.routeWebSocket(/\/rtc/, (socket) => {
+    const server = socket.connectToServer();
+    send = (message) => server.send(message);
+    socket.onMessage((message) => late ? void waiting.push(message) : send(message));
+  });
+  return {
+    wait: () => void (late = true),
+    goOn: () => {
+      late = false;
+      for (const message of waiting.splice(0)) send(message);
+    },
+  };
+}
+
+test("two people take turns", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  await openDocument(alice);
+  for (const page of [alice, bob]) await watchCaptures(page);
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+
+  await show(bob);
+  await expect(screen(alice, "Bob")).toBeVisible();
+  await expect(sharing(alice)).toHaveCount(0);
+  await expect(sharing(bob)).toBeVisible();
+  await expect(screen(bob)).toHaveCount(0);
+  expect(await captures(alice)).toEqual(["ended"]);
+
+  // She opens the picker and closes it again: nothing changes.
+  await alice.evaluate(() => {
+    const devices = navigator.mediaDevices;
+    const pick = devices.getDisplayMedia;
+    devices.getDisplayMedia = () => {
+      devices.getDisplayMedia = pick;
+      return Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+    };
+  });
+  await show(alice);
+  await expect(screen(alice, "Bob")).toBeVisible();
+  await expect(sharing(bob)).toBeVisible();
+
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  expect(await captures(bob)).toEqual(["ended"]);
+  await button(alice, "Stop showing").click();
+  for (const [page, of] of [[alice, "Bob"], [bob, "Alice"]] as const) {
+    await expect(screen(page, of)).toHaveCount(0);
+    await expect(sharing(page)).toHaveCount(0);
+    await expect(button(page, "Show my screen")).toBeVisible();
+  }
+  expect(await captures(alice)).toEqual(["ended", "ended"]);
+});
+
+test("if both begin at the same moment, one screen is shown", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  await openDocument(alice);
+  for (const page of [alice, bob]) await watchCaptures(page);
+  for (let round = 1; round <= 3; round++) {
+    const both = [await hold(alice, "requests"), await hold(bob, "requests")];
+    for (const page of [alice, bob]) await show(page);
+    await Promise.all(both.map(({ held }) => held));
+    await Promise.all(both.map(({ release }) => release()));
+    const live = async () => (await Promise.all([alice, bob].map(captures))).map((all) => all.at(-1) === "live");
+    await expect.poll(async () => (await live()).filter(Boolean).length).toBe(1);
+    const [winner, loser, name] = (await live())[0] ? [alice, bob, "Alice"] : [bob, alice, "Bob"];
+    await expect(screen(loser, name)).toBeVisible();
+    await expect(sharing(winner)).toBeVisible();
+    await expect(sharing(loser)).toHaveCount(0);
+    await button(winner, "Stop showing").click();
+    await expect(screen(loser, name)).toHaveCount(0);
+    expect(await captures(winner)).toHaveLength(round);
+  }
+});
+
+test("an answer that comes late does not bring an old screen back", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  await openDocument(alice);
+  await watchCaptures(alice);
+  // Alice has the turn and does not hear of it, nor that Bob took it from her.
+  await alice.route("**/api/home", (route) => route.abort());
+  const answers = await hold(alice, "answers");
+  await show(alice);
+  await answers.held;
+  await show(bob);
+  await expect(sharing(bob)).toBeVisible();
+  await alice.unroute("**/api/home");
+  await answers.release();
+  await expect.poll(() => captures(alice)).toEqual(["ended"]);
+  await expect(screen(alice, "Bob")).toBeVisible();
+  await expect(sharing(bob)).toBeVisible();
+});
+
+test("an old screen that LiveKit still has is not taken for the new one", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  const livekit = await slowLiveKit(alice);
+  await call(alice, bob);
+  await openDocument(alice);
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  livekit.wait(); // that the first screen is gone, and that there is a second one
+  await button(alice, "Stop showing").click();
+  await expect(screen(bob)).toHaveCount(0);
+  await show(alice);
+  await expect(sharing(alice)).toBeVisible();
+  await bob.waitForTimeout(1000);
+  await expect(screen(bob)).toHaveCount(0);
+  livekit.goOn();
+  await expect(screen(bob)).toBeVisible();
+});
+
+test("a screen that was replaced does not come back", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  const livekit = await slowLiveKit(alice);
+  await call(alice, bob);
+  await openDocument(alice);
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  livekit.wait(); // that her screen is gone
+
+  // Bob hears late what was true before he took over, and nothing after that.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let homes = 0;
+  await bob.route("**/api/home", async (route) => {
+    if (homes++) return route.abort();
+    const response = await route.fetch();
+    await released;
+    await route.fulfill({ response });
+  });
+  await look(bob);
+  await expect.poll(() => homes).toBe(1);
+  await show(bob);
+  await expect(sharing(bob)).toBeVisible();
+  await button(bob, "Stop showing").click();
+  await expect(sharing(bob)).toHaveCount(0);
+  await expect(screen(bob)).toHaveCount(0);
+  release();
+  await expect.poll(() => homes).toBeGreaterThan(1);
+  await bob.waitForTimeout(500);
+  await expect(screen(bob)).toHaveCount(0);
+  await show(bob); // his page still knows whose screen was the last one
+  await expect(sharing(bob)).toBeVisible();
+});
+
+for (const how of ["the window closes", "the person stops"]) {
+  test(`if ${how} before the server gives the turn, nobody has it`, async ({ browser }) => {
+    const [alice, bob] = await aliceAndBob(browser);
+    const livekit = await slowLiveKit(bob);
+    await call(alice, bob);
+    const letter = await openDocument(alice);
+    await watchCaptures(alice);
+    await show(bob);
+    await expect(screen(alice, "Bob")).toBeVisible();
+    const before = await latest(bob);
+    // Every change of who speaks draws the page again and would hide a mistake. The quality of the connection does it, too.
+    for (const page of [alice, bob]) await button(page, "Mute").click();
+    await expect(alice.locator(".roster .muted")).toHaveCount(2);
+    await expect(alice.locator(".roster [aria-current]")).toHaveCount(0);
+    livekit.wait(); // that his screen is gone
+    // Only the answer to her request can tell her that the server gave her the turn.
+    await alice.route("**/api/home", (route) => route.abort());
+    const requests = await hold(alice, "requests");
+    await show(alice);
+    await requests.held;
+    await expect(sharing(alice)).toHaveCount(0);
+    if (how === "the person stops") await button(alice, "Stop showing").click();
+    else await letter.close();
+    await expect.poll(() => captures(alice)).toEqual(["ended"]);
+    await expect(button(alice, "Show my screen")).toBeVisible();
+    await expect(screen(alice, "Bob")).toBeVisible();
+    await requests.release();
+    await expect.poll(() => latest(bob)).not.toBe(before);
+    await expect(screen(alice, "Bob")).toHaveCount(0, { timeout: 1000 });
+    await expect.poll(() => presenter(bob)).toBeUndefined();
+    await expect(screen(bob)).toHaveCount(0);
+    await expect(sharing(alice)).toHaveCount(0);
+  });
+}
+
+test("a request that reaches the server after the page gave up leaves nobody with the turn", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  await openDocument(alice);
+  let request: Request | undefined;
+  await alice.route("**/api/calls/*/show", (route) => {
+    request = route.request();
+    return route.abort();
+  }, { times: 1 });
+  await show(alice);
+  await expect(alice.getByText("Couldn’t show your screen")).toBeVisible();
+  expect((await alice.request.fetch(request!)).status()).toBe(200);
+  await expect.poll(() => latest(bob)).toMatch(/./);
+  await expect.poll(() => presenter(bob)).toBeUndefined();
+});
+
+test("stopping reaches the server in the end", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  await openDocument(alice);
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  await alice.route("**/api/home", (route) => route.abort());
+  let attempts = 0;
+  await alice.route("**/api/calls/*/show", (route) => attempts++ < 2 ? route.abort() : route.continue());
+  await button(alice, "Stop showing").click();
+  await expect.poll(() => presenter(bob)).toBeUndefined();
+  expect(attempts).toBe(3);
+});
+
+test("a late answer does not keep a screen that was replaced", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  const net = await line(alice);
+  await watchCaptures(alice);
+  await call(alice, bob);
+  await openDocument(alice);
+  const answers = await hold(alice, "answers");
+  await show(alice);
+  await expect(sharing(alice)).toBeVisible(); // a home told her
+  net.mute();
+  await show(bob);
+  await expect(sharing(bob)).toBeVisible();
+  // She asks who shows now, but the answer to her own first request comes before the one to this, and then nothing.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let homes = 0;
+  await alice.route("**/api/home", async (route) => {
+    if (homes++) return route.abort();
+    const response = await route.fetch();
+    await released;
+    await route.fulfill({ response });
+  });
+  net.say("changed");
+  await expect.poll(() => homes).toBe(1);
+  await answers.release();
+  release();
+  await expect.poll(() => captures(alice)).toEqual(["ended"]);
+  await expect(sharing(alice)).toHaveCount(0);
+});
+
+test("a lost answer does not matter", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  await openDocument(alice);
+  await alice.route("**/api/calls/*/show", async (route) => {
+    await route.fetch();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.abort();
+  }, { times: 1 });
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  await alice.waitForTimeout(1500);
+  await expect(screen(bob)).toBeVisible();
+  await expect(sharing(alice)).toBeVisible();
+});
+
+test("a broken connection and a reload end the showing for good", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  let livekit: WebSocketRoute | undefined;
+  await alice.routeWebSocket(/\/rtc/, (socket) => {
+    livekit = socket;
+    socket.connectToServer();
+  });
+  await call(alice, bob);
+  await openDocument(alice);
+  await watchCaptures(alice);
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  // What LiveKit says when a page has to connect anew: SignalResponse { leave { action: RECONNECT } }.
+  livekit!.send(Buffer.from("42021802", "hex"));
+  await expect.poll(() => captures(alice)).toEqual(["ended"]);
+  await expect(screen(bob)).toHaveCount(0);
+  await expect(alice.getByText("Reconnecting")).toHaveCount(0);
+  await expect.poll(() => heard(bob)).toBeGreaterThan(0.0001); // she can still be heard
+  expect(await captures(alice)).toEqual(["ended"]);
+
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  await alice.reload();
+  await watchCaptures(alice);
+  await button(alice, "Return to the call").click();
+  await expect(screen(bob)).toHaveCount(0);
+  await expect(button(alice, "Show my screen")).toBeVisible();
+  await expect.poll(() => heard(bob)).toBeGreaterThan(0.0001);
+  await expect(screen(bob)).toHaveCount(0);
+  expect(await captures(alice)).toEqual([]);
+});
+
+test("a presenter whom LiveKit lost leaves no still picture", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  let sid = "";
+  await alice.routeWebSocket(/\/rtc/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      sid ||= /PA_\w{12}/.exec(message.toString("latin1"))?.[0] ?? ""; // her own comes first
+      socket.send(message);
+    });
+  });
+  let livekit: WebSocketRoute | undefined;
+  await bob.routeWebSocket(/\/rtc/, (socket) => {
+    livekit = socket;
+    socket.connectToServer();
+  });
+  await call(alice, bob);
+  await openDocument(alice);
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  // SignalResponse { connection_quality { updates { participant_sid, quality } } }
+  const quality = (value: string) =>
+    livekit!.send(Buffer.concat([Buffer.from("62150a130a0f", "hex"), Buffer.from(sid), Buffer.from(value, "hex")]));
+  quality("1003"); // lost
+  await expect(screen(bob)).toHaveCount(0);
+  await expect(button(bob, "Show my screen")).toBeVisible();
+  quality("1002"); // excellent
+  await expect(screen(bob)).toBeVisible();
+});
+
+for (const how of ["a broken line", "a silent line", "no answers"]) test(`with ${how} a screen is not shown for long`, async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  await alice.clock.install();
+  const net = await line(alice);
+  await watchCaptures(alice);
+  await call(alice, bob);
+  await openDocument(alice);
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  net.mute();
+  // In small steps: LiveKit has a clock of its own, and takes a big one for a broken connection.
+  const pass = async (seconds: number) => {
+    for (let i = 0; i < seconds; i += 5) {
+      await alice.clock.fastForward(5000);
+      await alice.waitForTimeout(100);
+    }
+  };
+  const alive = async () => {
+    net.say("alive");
+    await alice.waitForTimeout(200);
+  };
+  // As long as the server says that nothing changed, all is well.
+  for (let i = 0; i < 3; i++) {
+    await pass(20);
+    await alive();
+  }
+  if (how === "a broken line") await net.disconnect();
+  if (how === "no answers") {
+    await alice.route("**/api/home", (route) => route.abort());
+    net.say("changed");
+  }
+  await pass(20);
+  if (how === "no answers") await alive();
+  expect(await captures(alice)).toEqual(["live"]);
+  await pass(15);
+  await expect.poll(() => captures(alice)).toEqual(["ended"]);
+  await expect(screen(bob)).toHaveCount(0);
+  if (how !== "no answers") return;
+  await show(alice); // the server gives her the turn, and then she hears nothing again
+  await expect(sharing(alice)).toBeVisible();
+  await pass(20);
+  expect(await captures(alice)).toEqual(["ended", "live"]);
+  await pass(15);
+  await expect.poll(() => captures(alice)).toEqual(["ended", "ended"]);
 });
 
 /** Where the reader is: how large a point of the document appears, and what is in the middle of the view, from 0 to 1. */

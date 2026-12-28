@@ -32,6 +32,7 @@ func New(client fs.FS, household *store.Store, livekit *url.URL, keys media.Keys
 	mux.HandleFunc("POST /api/calls", people.asDevice(people.startCall))
 	mux.HandleFunc("POST /api/calls/{call}/answer", people.asDevice(people.answerCall))
 	mux.HandleFunc("POST /api/calls/{call}/join", people.asDevice(people.joinCall))
+	mux.HandleFunc("POST /api/calls/{call}/show", people.asDevice(people.showScreen))
 	mux.HandleFunc("POST /api/calls/{call}/end", people.asDevice(people.endCall))
 	// Exactly the signalling paths. LiveKit's administration API stays private.
 	signalling := signallingProxy(livekit)
