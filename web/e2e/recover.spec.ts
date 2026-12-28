@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { aliceAndBob, button, call, contact, couple, enter, everybodyLeaves, heard, household, line, look, messages, microphones } from "./people";
+import { aliceAndBob, button, call, contact, couple, enter, everybodyLeaves, heard, household, invite, line, look, messages, microphones } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -240,6 +240,80 @@ for (const then of ["calls again", "waits"]) test(`a caller who never heard that
   await talk(alice, bob);
 });
 
+test("a call that reaches neod late does not end the one after it", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  let asked = 0;
+  const first = await hold(alice, "**/api/calls", () => ++asked === 1);
+  await button(alice, "Call").click();
+  await first.waiting;
+  await button(alice, "Hang up").click();
+  await call(alice, bob);
+  const answered = alice.waitForResponse("**/api/calls");
+  first.open();
+  expect((await answered).status()).toBe(409);
+  await talk(alice, bob);
+});
+
+test("the end of a failed answer does not end the call that came after it", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  await contact(bob, (await alice.locator(".profile bdi").textContent())!).click();
+  await bob.route("**/api/calls/*/answer", (route) => route.abort());
+  const end = await hold(bob, "**/api/calls/*/end");
+  await button(alice, "Call").click();
+  await button(bob, "Answer").click();
+  await explained(bob, "No connection to neoEpyks");
+  await end.waiting;
+  await button(bob, "Call again").click(); // it still rings, so this answers
+  await talk(alice, bob);
+  const ended = bob.waitForResponse("**/api/calls/*/end");
+  end.open();
+  await ended;
+  await talk(alice, bob);
+});
+
+test("a window that was refused twice and took the call back keeps it", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  await bob.clock.install();
+  let joins = 0;
+  const way = await hold(bob, "**/api/calls/*/join", () => ++joins > 1);
+  await button(alice, "Call").click();
+  await button(bob, "Answer").click();
+  await way.waiting; // he is in the room and asks whether he may speak
+  const news = await hold(bob, "**/api/home");
+  const tab = await bob.context().newPage();
+  await tab.goto("/");
+  await button(tab, "Return to the call").click();
+  await expect.poll(() => joins).toBe(3); // LiveKit threw him out, and he asks again
+  way.open();
+  await expect.poll(() => microphones(bob)).toEqual(["ended"]);
+  news.open();
+  await button(bob, "Return to the call").click();
+  await talk(alice, bob);
+  for (let i = 0; i < 4; i++) await bob.clock.runFor(5_000);
+  await talk(alice, bob);
+  await expect(button(tab, "Return to the call")).toBeVisible();
+});
+
+test("a call that comes in meanwhile leaves nothing to explain", async ({ browser }) => {
+  const [alice] = await couple(browser, "Rosalia", "Tikhon");
+  const veronika = await enter(browser, invite(), "Veronika");
+  await contact(veronika, "Rosalia").click();
+  const late = await hold(alice, "**/api/calls");
+  await button(alice, "Call").click();
+  await late.waiting;
+  await button(veronika, "Call").click();
+  await expect(veronika.getByText("Calling…")).toBeVisible();
+  const home = alice.waitForResponse("**/api/home");
+  await look(alice);
+  await home;
+  const refused = alice.waitForResponse("**/api/calls");
+  late.open();
+  expect((await refused).status()).toBe(409);
+  await button(alice, "Decline").click();
+  await expect(messages(veronika)).toHaveText(["Today", /^Declined/]);
+  await expect(contact(alice, "Tikhon")).toBeVisible();
+});
+
 test("a call in another window comes before the explanation of an old one", async ({ browser }) => {
   const [alice, bob] = await couple(browser, "Zinaida", "Platon");
   const tab = await alice.context().newPage();
@@ -265,7 +339,7 @@ test("a call in another window comes before the explanation of an old one", asyn
 async function doubleOf(page: Page) {
   const grant: string = await page.evaluate(async () => {
     const { device, call } = await (await fetch("/api/home")).json();
-    const body = JSON.stringify({ page: call.page });
+    const body = JSON.stringify({ page: call.page, attempt: 1 });
     return (await (await fetch(`/api/calls/${call.id}/join`, { method: "POST", headers: { device }, body })).json()).grant;
   });
   return () => page.evaluate((grant) => {

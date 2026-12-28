@@ -352,24 +352,38 @@ func TestBusy(t *testing.T) {
 }
 
 // The end of the last call can still be on its way, or its window never heard that it began.
-func TestCallingAgainEndsTheLastCall(t *testing.T) {
+func TestALaterAttemptEndsTheLastCall(t *testing.T) {
 	h := newHousehold(t, "a1", "b2", "e3")
-	first, _ := h.call("a1", "b2")
-	second, code := h.call("a1", "b2")
+	dial := func(name, other string, attempt int) (view *callView, code int) {
+		t.Helper()
+		code = h.ask(name, "POST", "/api/calls", map[string]any{"account": h.who[other].ID, "attempt": attempt}, &view)
+		return view, code
+	}
+	first, _ := dial("a1", "b2", 2)
+	second, code := dial("a1", "b2", 3)
 	if code != 200 || second == nil || second.ID == first.ID || second.Answered {
 		t.Fatalf("%d, %+v", code, second)
 	}
 	if got, want := h.lines("a1", "b2"), `a1 cancelled 0 1`; got != want {
 		t.Errorf("%s, want %s", got, want)
 	}
-	h.act("a1", first.ID, "end") // too late
 	h.act("b2", second.ID, "answer")
 	h.act("b2", second.ID, "join")
-	if seen := h.current("b2"); seen == nil || seen.ID != second.ID {
-		t.Errorf("b2 sees %+v", seen)
+	// Now all the late words of the earlier attempts arrive.
+	h.ask("a1", "POST", "/api/calls/"+first.ID+"/end", map[string]any{"attempt": 2}, nil)
+	h.ask("a1", "POST", "/api/calls/"+second.ID+"/end", map[string]any{"attempt": 2, "failed": true}, nil)
+	for attempt := range 4 { // the last one is the second attempt once more
+		if view, code := dial("a1", "b2", attempt); code != 409 || view != nil {
+			t.Errorf("attempt %d: %d, %+v", attempt, code, view)
+		}
+	}
+	for _, name := range []string{"a1", "b2"} {
+		if seen := h.current(name); seen == nil || seen.ID != second.ID {
+			t.Fatalf("%s sees %+v", name, seen)
+		}
 	}
 	// Also the one who answered can call again, and somebody else.
-	third, _ := h.call("b2", "e3")
+	third, _ := dial("b2", "e3", 1)
 	if third == nil || h.current("a1") != nil {
 		t.Fatalf("%+v, and a1 sees %+v", third, h.current("a1"))
 	}
@@ -383,6 +397,40 @@ func TestCallingAgainEndsTheLastCall(t *testing.T) {
 	}
 	if seen := h.current("e3"); seen == nil || seen.ID != third.ID {
 		t.Errorf("e3 sees %+v", seen)
+	}
+}
+
+// The first answer got lost, so the window calls back while it still rings, and both are in the same call. What the first
+// attempt still has to say comes after that.
+func TestALaterAttemptInTheSameCall(t *testing.T) {
+	h := newHousehold(t, "a1", "b2")
+	call, _ := h.call("a1", "b2")
+	view := &callView{}
+	h.ask("b2", "POST", "/api/calls", map[string]any{"account": h.who["a1"].ID, "attempt": 2}, &view)
+	if view == nil || view.ID != call.ID || !view.Answered {
+		t.Fatalf("%+v", view)
+	}
+	for what, want := range map[string]int{"answer": 404, "join": 404, "end": 200} {
+		if code := h.ask("b2", "POST", "/api/calls/"+call.ID+"/"+what, map[string]any{"attempt": 1, "failed": true}, nil); code != want {
+			t.Errorf("%s: %d", what, code)
+		}
+		if h.current("a1") == nil || h.current("b2") == nil {
+			t.Fatalf("a late %s ends the call", what)
+		}
+	}
+	// The window goes on in further attempts, and the last one counts.
+	for attempt := 2; attempt < 4; attempt++ {
+		if code := h.ask("b2", "POST", "/api/calls/"+call.ID+"/join", map[string]any{"attempt": attempt}, nil); code != 200 {
+			t.Errorf("attempt %d: %d", attempt, code)
+		}
+	}
+	h.ask("b2", "POST", "/api/calls/"+call.ID+"/end", map[string]any{"attempt": 2}, nil)
+	if h.current("a1") == nil {
+		t.Error("the attempt before ends the call")
+	}
+	h.ask("b2", "POST", "/api/calls/"+call.ID+"/end", map[string]any{"attempt": 3}, nil)
+	if h.current("a1") != nil {
+		t.Error("the call goes on")
 	}
 }
 

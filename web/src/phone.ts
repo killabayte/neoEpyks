@@ -11,6 +11,10 @@ const longestRing = 35_000;
 interface Held {
   /** The other account. */
   person: string;
+  /** Counts what this window tries. The server ignores what an earlier attempt still says after a later one began. */
+  attempt: number;
+  /** The call that this window did not hold when the person pressed the button. */
+  beside?: string;
   /** Unknown until the server answered. */
   id?: string;
   /** The window that held the call when this one was asked to take it over. */
@@ -41,8 +45,9 @@ export class Phone {
   private over = new Map<string, number>();
   /** The last call of this window did not work. Otherwise its person hung up. */
   private failed = false;
-  /** The call that the server showed last. */
-  private seen: string | undefined;
+  private attempts = 0;
+  /** The call that rings here now, or that another window holds. */
+  private beside: string | undefined;
   /** A call that rings here, and one that did so for longer than any call does. */
   private ringing: { id: string; timer: number } | undefined;
   private expired: string | undefined;
@@ -67,9 +72,9 @@ export class Phone {
     // Nobody rings who cannot be heard.
     if (!(await held.microphone)) return this.fail(held, "microphone");
     if (this.held !== held) return;
-    const ring = await ask<Ring | null>(this.device, "/api/calls", { account: person, page });
+    const ring = await ask<Ring | null>(this.device, "/api/calls", { account: person, page, attempt: held.attempt });
     if (this.held !== held) {
-      if (ring !== null && typeof ring === "object") void this.end(ring);
+      if (ring !== null && typeof ring === "object") void this.end(ring, false, held.attempt);
       return;
     }
     if (ring === null) return this.drop(); // busy, the conversation says so
@@ -85,7 +90,7 @@ export class Phone {
     if (this.busy()) return;
     const held = this.hold(ring.person, ring.id);
     // At once: the browser's question about the microphone can outlast the ringing.
-    const answer = await ask(this.device, `/api/calls/${ring.id}/answer`, { page });
+    const answer = await ask(this.device, `/api/calls/${ring.id}/answer`, { page, attempt: held.attempt });
     if (this.held !== held) return;
     if (answer === "refused") return this.drop(); // too late, or another device was faster
     if (typeof answer === "string") return this.fail(held, "server");
@@ -113,9 +118,10 @@ export class Phone {
         }, longestRing),
       };
     }
+    const beside = call && call.page !== page ? call.id : undefined;
     // A new call matters more than the reason why the last one ended.
-    if (this.problem && call && call.id !== this.seen && call.page !== page) this.read();
-    this.seen = call?.id;
+    if (this.problem && beside && beside !== this.beside) this.read();
+    this.beside = beside;
     const { held } = this;
     if (asked >= (held?.turn ?? 0)) {
       this.asked = asked;
@@ -158,18 +164,18 @@ export class Phone {
     this.failed = false;
     this.drop();
     // Without an ID the server may know the call all the same, and then follow() ends it.
-    void (held?.id ? this.end({ id: held.id, page: held.from }) : this.refresh());
+    void (held?.id ? this.end({ id: held.id, page: held.from }, false, held.attempt) : this.refresh());
   }
 
   /**
    * If another window took the call meanwhile, it goes on and is shown again. failed: this one could not take it, and
    * the window that held it before keeps it, if it is still there.
    */
-  async end({ id, page: from }: Pick<Ring, "id" | "page">, failed = false): Promise<void> {
+  async end({ id, page: from }: Pick<Ring, "id" | "page">, failed = false, attempt = this.attempts): Promise<void> {
     this.over.set(id, Infinity);
     this.changed();
     // Until the server knows it, the other person waits. To end a call twice does no harm.
-    await this.insist(`/api/calls/${id}/end`, { page, from, failed });
+    await this.insist(`/api/calls/${id}/end`, { page, from, failed, attempt });
     this.over.set(id, performance.now());
     await this.refresh();
   }
@@ -214,7 +220,7 @@ export class Phone {
       },
       giveBack: (from) => void this.insist(`/api/calls/${held.id}/show`, { page, from }, () => this.held === held),
     });
-    const held: Held = { person, id, from, known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
+    const held: Held = { person, attempt: ++this.attempts, beside: this.beside, id, from, known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
     this.held = held;
     this.problem = undefined;
     this.changed();
@@ -247,14 +253,15 @@ export class Phone {
     if (!(await held.call.speak(held.muted))) this.fail(held, "network");
   }
 
-  private access = ({ id, from }: Held) =>
-    ask<{ grant?: string }>(this.device, `/api/calls/${id}/join`, { page, from });
+  private access = ({ id, from, attempt }: Held) =>
+    ask<{ grant?: string }>(this.device, `/api/calls/${id}/join`, { page, from, attempt });
 
   /** The call is over or in another window. If this one held it, the next home says which of the two. */
   private refused(held: Held): void {
     if (held.known === Infinity) return this.drop();
     held.call.leave();
-    held.deadline = window.setTimeout(() => this.explain(held, "server"), patience);
+    clearTimeout(held.deadline); // two requests can be refused
+    held.deadline = window.setTimeout(() => this.held === held && this.explain(held, "server"), patience);
     void this.refresh();
   }
 
@@ -294,11 +301,13 @@ export class Phone {
     if (this.held !== held) return;
     this.failed = true;
     this.explain(held, problem);
-    void (held.id ? this.end({ id: held.id }, true) : this.refresh());
+    void (held.id ? this.end({ id: held.id }, true, held.attempt) : this.refresh());
   }
 
+  /** Unless another call appeared meanwhile: that one matters more. */
   private explain(held: Held, problem: Problem): void {
     this.drop();
+    if (this.beside && this.beside !== held.beside) return;
     this.problem = { person: held.person, problem };
     this.changed();
   }

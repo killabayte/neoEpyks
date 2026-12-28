@@ -50,12 +50,13 @@ type side struct {
 	account string
 	device  store.Session
 	page    string    // the window that holds the call
+	attempt int       // and which of its attempts to be in a call this is
 	there   time.Time // when that window was last connected
 	joined  bool      // it got into the LiveKit room at least once
 }
 
-func (s *side) take(device store.Session, page string) {
-	s.device, s.page, s.there = device, page, time.Now()
+func (s *side) take(device store.Session, page string, attempt int) {
+	s.device, s.page, s.attempt, s.there = device, page, attempt, time.Now()
 }
 
 // of returns the side of a device in this call. Every device of the callee is there while it rings.
@@ -114,10 +115,19 @@ func (cs *calls) current(me store.Session) (*callView, *lastCall) {
 }
 
 // windows are the one that asks and the one that held the call as its person saw it. That is none while it rings for
-// them. A request that comes late, after another window took the call, does nothing.
-type windows struct{ Page, From string }
+// them. A window counts its attempts to be in a call. A request that comes late does nothing if another window took the
+// call meanwhile, or the same one in a later attempt.
+type windows struct {
+	Page, From string
+	Attempt    int
+}
 
-func (w windows) know(s *side) bool { return s.page == w.Page || s.page == w.From }
+func (w windows) know(s *side) bool {
+	if s.page == w.Page {
+		return w.Attempt >= s.attempt
+	}
+	return s.page == w.From
+}
 
 // find returns a call and the side of a device in it. It needs the lock, like remove.
 func (cs *calls) find(id string, me store.Session) (*call, *side, error) {
@@ -141,7 +151,10 @@ func (cs *calls) remove(c *call, interrupted bool) {
 
 // startCall rings at all devices of a person. No call in the answer means that they are busy.
 func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Session) {
-	var body struct{ Account, Page string }
+	var body struct {
+		Account, Page string
+		Attempt       int
+	}
 	if !read(w, r, &body) {
 		return
 	}
@@ -156,23 +169,25 @@ func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Sessi
 	}
 	c := &call{id: rand.Text(), room: room, began: time.Now()}
 	c.caller.account, c.callee.account = me.ID, body.Account
-	c.caller.take(me, body.Page)
+	c.caller.take(me, body.Page, body.Attempt)
 
 	busy := false
 	var left *call
 	p.calls.mu.Lock()
-	// A window that is in a call does not begin another one. So it gave the call up, and the word of it is still on its
-	// way, or it never heard that the call began.
-	if last := p.calls.active[me.ID]; last != nil && last.of(me) != nil && last.of(me).page == body.Page {
-		left = last
-		p.calls.remove(left, true)
+	// A window that is in a call does not begin another one. So it gave its earlier attempt up, and the word of it is still
+	// on its way, or it never heard that the call began.
+	if last := p.calls.active[me.ID]; last != nil {
+		if my := last.of(me); my != nil && my.page == body.Page && my.attempt < body.Attempt {
+			left = last
+			p.calls.remove(left, true)
+		}
 	}
 	mine, theirs := p.calls.active[me.ID], p.calls.active[body.Account]
 	switch {
 	case mine != nil && mine == theirs && mine.answered.IsZero() && mine.callee.account == me.ID:
 		// Both pressed the button at the same time, so they want to talk.
 		c = mine
-		c.callee.take(me, body.Page)
+		c.callee.take(me, body.Page, body.Attempt)
 		c.answered = time.Now()
 	case mine != nil:
 		err = errElsewhere
@@ -202,12 +217,12 @@ func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Sessi
 
 // answerCall lets the first device win. The same window may repeat the request.
 func (p people) answerCall(w http.ResponseWriter, r *http.Request, me store.Session) {
-	p.inCall(w, r, me, func(c *call, my *side, page string) (any, error) {
-		if my != &c.callee || !c.answered.IsZero() && my.page != page {
+	p.inCall(w, r, me, func(c *call, my *side, asks windows) (any, error) {
+		if my != &c.callee || !c.answered.IsZero() && my.page != asks.Page {
 			return nil, errNoCall
 		}
+		my.take(me, asks.Page, asks.Attempt)
 		if c.answered.IsZero() {
-			my.take(me, page)
 			c.answered = time.Now()
 		}
 		return struct{}{}, nil
@@ -216,14 +231,14 @@ func (p people) answerCall(w http.ResponseWriter, r *http.Request, me store.Sess
 
 // joinCall gives the call to the window that asks, and once somebody answered lets it into the LiveKit room.
 func (p people) joinCall(w http.ResponseWriter, r *http.Request, me store.Session) {
-	p.inCall(w, r, me, func(c *call, my *side, page string) (any, error) {
+	p.inCall(w, r, me, func(c *call, my *side, asks windows) (any, error) {
 		if c.answered.IsZero() && my == &c.callee {
 			return nil, errNoCall
 		}
-		if my.page != page && c.presenter == my {
+		if my.page != asks.Page && c.presenter == my {
 			c.presenter = nil // the other window was showing
 		}
-		my.take(me, page)
+		my.take(me, asks.Page, asks.Attempt)
 		if c.answered.IsZero() {
 			return struct{}{}, nil
 		}
@@ -234,7 +249,7 @@ func (p people) joinCall(w http.ResponseWriter, r *http.Request, me store.Sessio
 }
 
 func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
-	act func(c *call, my *side, page string) (any, error)) {
+	act func(c *call, my *side, asks windows) (any, error)) {
 	var body windows
 	if !read(w, r, &body) {
 		return
@@ -250,7 +265,7 @@ func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
 	}
 	var result any
 	if err == nil {
-		result, err = act(c, my, body.Page)
+		result, err = act(c, my, body)
 	}
 	p.calls.mu.Unlock()
 	if err == nil {
@@ -308,7 +323,7 @@ func (p people) endCall(w http.ResponseWriter, r *http.Request, me store.Session
 	}
 	p.calls.mu.Lock()
 	c, my, err := p.calls.find(r.PathValue("call"), me)
-	if err == nil && !body.know(my) && !(body.Failed && !p.hub.shows(my.page)) {
+	if err == nil && !body.know(my) && !(body.Failed && my.page != body.Page && !p.hub.shows(my.page)) {
 		err = errNoCall
 	}
 	if err == nil {
