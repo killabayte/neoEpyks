@@ -7,8 +7,10 @@ unset DOMAIN PUBLIC_IP LIVEKIT_API_SECRET
 
 folder=$(mktemp -d)
 printf 'DOMAIN=localhost\nPUBLIC_IP=127.0.0.1\nLIVEKIT_API_SECRET=%s\n' "$(openssl rand -hex 32)" >"$folder/env"
-compose() { docker compose --project-name neoepyks-test --env-file "$folder/env" "$@"; }
-trap 'compose down --volumes >/dev/null 2>&1; rm -r "$folder"' EXIT
+# Never the name of a real household: at the end the volumes are deleted.
+project=neoepyks-test-$(openssl rand -hex 8)
+compose() { docker compose --project-name "$project" --env-file "$folder/env" "$@"; }
+trap '{ compose down --volumes; docker image rm "$project-neod"; } >/dev/null 2>&1; rm -r "$folder"' EXIT
 trap 'exit 1' INT TERM
 
 expect() { # WHAT WANTED FOUND
@@ -27,9 +29,13 @@ done
 
 expect "the website over HTTPS" 200 "$(status https://localhost/)"
 expect "HTTP leads to HTTPS" 308 "$(status http://localhost/)"
-expect "ports of caddy" "443/tcp 80/tcp " "$(open caddy)"
-expect "ports of neod" "" "$(open neod)"
-expect "ports of livekit" "7881/tcp 7882/udp " "$(open livekit)"
+# On lines of their own, so that a failure of Docker ends the test instead of looking like an empty answer.
+ports=$(open caddy)
+expect "ports of caddy" "443/tcp 80/tcp " "$ports"
+ports=$(open neod)
+expect "ports of neod" "" "$ports"
+ports=$(open livekit)
+expect "ports of livekit" "7881/tcp 7882/udp " "$ports"
 expect "an invitation leads to the server" "https://localhost/#invite" "$(compose exec -T neod /neod invite | cut -d= -f1)"
 
 expect "a stranger sees nobody" 401 "$(status https://localhost/api/home)"
@@ -42,4 +48,5 @@ expect "nobody can administer LiveKit" 405 "$(status --data '{}' https://localho
 secret=only-for-this-test-$$
 compose stop neod >/dev/null 2>&1
 expect "without neod" 502 "$(status --cookie "__Host-session=$secret" "https://localhost/rtc/v1?access_token=$secret")"
-expect "secrets in the logs" 0 "$(compose logs caddy neod 2>&1 | grep -c "$secret" || true)"
+logs=$(compose logs caddy neod 2>&1)
+expect "secrets in the logs" 0 "$(printf '%s\n' "$logs" | grep -Fc "$secret" || true)"

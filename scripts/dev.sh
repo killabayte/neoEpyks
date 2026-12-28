@@ -4,7 +4,9 @@ set -eu
 cd "$(dirname "$0")/.."
 
 for port in 7880 8080; do
-  if curl -s -o /dev/null http://127.0.0.1:$port; then
+  status=0
+  curl -s -o /dev/null --max-time 2 http://127.0.0.1:$port || status=$?
+  if [ $status != 7 ]; then # 7: nobody there
     echo "Something on this computer already uses port $port." >&2
     exit 1
   fi
@@ -22,7 +24,7 @@ neod=$!
 trap 'kill $livekit $neod 2>/dev/null' EXIT
 trap 'exit 0' INT TERM
 
-until curl -fs -o /dev/null http://127.0.0.1:7880 && curl -fs -o /dev/null http://127.0.0.1:8080; do
+until curl -fs -o /dev/null --max-time 2 http://127.0.0.1:7880 && curl -fs -o /dev/null --max-time 2 http://127.0.0.1:8080; do
   kill -0 $livekit 2>/dev/null || { echo "LiveKit did not start." >&2; exit 1; }
   kill -0 $neod 2>/dev/null || exit 1
   sleep 0.2

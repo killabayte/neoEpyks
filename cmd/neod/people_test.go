@@ -25,6 +25,7 @@ func TestTheAddressOfAnInvitation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { household.Close() })
 		t.Setenv("NEOD_URL", c.environment)
 		args := []string{"-db", db}
 		if c.flag != "" {
@@ -45,7 +46,6 @@ func TestTheAddressOfAnInvitation(t *testing.T) {
 		if err := household.Join(token, "browser", "Anna"); err != nil {
 			t.Error(err)
 		}
-		household.Close()
 		raw, _ := sql.Open("sqlite", db)
 		var home string
 		if err := raw.QueryRow("SELECT home FROM accounts").Scan(&home); err != nil || home != c.home {

@@ -59,7 +59,7 @@ docker compose exec neod /neod invite
 
 Open the link yourself. Run the command again and send the second link privately to the other person. Keep both pages open and call.
 
-On the server, put `docker compose exec neod /neod` in place of `neod` in the commands below.
+While the server is running, put `docker compose exec neod /neod` in place of `neod` in the commands below.
 
 ### Back up
 
@@ -73,12 +73,21 @@ docker compose run --rm --no-deps -v /root/backups:/backup \
 
 Copy the new file from `/root/backups` to your own computer over SSH. Keep it private. Anybody with the file can read the messages. See [Back up and move a household](#back-up-and-move-a-household).
 
-To restore it on a new server, copy the file there and run this before the first `docker compose up`:
+To restore it on a new server, copy the file there as `/root/family.db` and run this before the first `docker compose up`:
 
 ```sh
 install -d -m 700 -o 65532 -g 65532 /root/backups
-install -m 600 -o 65532 -g 65532 family.db /root/backups/family.db
+install -m 600 -o 65532 -g 65532 /root/family.db /root/backups/family.db
 docker compose run --rm --no-deps -v /root/backups:/backup neod restore /backup/family.db
+```
+
+Compare the numbers of people and messages with those printed by the backup. If the restore fails, do not start the server.
+
+A browser signed out after the backup may be signed in again. Before starting the server, list the browsers and revoke any that should no longer have access:
+
+```sh
+docker compose run --rm --no-deps neod revoke
+docker compose run --rm --no-deps neod revoke DEVICE
 ```
 
 ### Update
