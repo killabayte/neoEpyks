@@ -167,6 +167,7 @@ export class Call {
           if (turn === "mine" && this.latest === showing.after) {
             this.latest = showing.id;
             this.#watching = false;
+            this.#showLive();
           }
           // The capture ended meanwhile, perhaps before the server gave it the turn.
           if (turn !== "taken" && over()) this.turns.giveBack(showing.id);

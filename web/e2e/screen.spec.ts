@@ -347,9 +347,21 @@ test("a screen that was replaced does not come back", async ({ browser }) => {
 
 for (const how of ["the window closes", "the person stops"]) {
   test(`if ${how} before the server gives the turn, nobody has it`, async ({ browser }) => {
-    const [alice, bob] = await pair(browser);
+    const [alice, bob] = await aliceAndBob(browser);
+    const livekit = await slowLiveKit(bob);
+    await call(alice, bob);
     const letter = await openDocument(alice);
     await watchCaptures(alice);
+    await show(bob);
+    await expect(screen(alice, "Bob")).toBeVisible();
+    const before = await latest(bob);
+    // Every change of who speaks draws the page again and would hide a mistake. The quality of the connection does it, too.
+    for (const page of [alice, bob]) await button(page, "Mute").click();
+    await expect(alice.locator(".roster .muted")).toHaveCount(2);
+    await expect(alice.locator(".roster [aria-current]")).toHaveCount(0);
+    livekit.wait(); // that his screen is gone
+    // Only the answer to her request can tell her that the server gave her the turn.
+    await alice.route("**/api/home", (route) => route.abort());
     const requests = await hold(alice, "requests");
     await show(alice);
     await requests.held;
@@ -358,10 +370,10 @@ for (const how of ["the window closes", "the person stops"]) {
     else await letter.close();
     await expect.poll(() => captures(alice)).toEqual(["ended"]);
     await expect(button(alice, "Show my screen")).toBeVisible();
-    // Only the answer itself can tell her that she has it now.
-    await alice.route("**/api/home", (route) => route.abort());
+    await expect(screen(alice, "Bob")).toBeVisible();
     await requests.release();
-    await expect.poll(() => latest(bob)).toMatch(/./);
+    await expect.poll(() => latest(bob)).not.toBe(before);
+    await expect(screen(alice, "Bob")).toHaveCount(0, { timeout: 1000 });
     await expect.poll(() => presenter(bob)).toBeUndefined();
     await expect(screen(bob)).toHaveCount(0);
     await expect(sharing(alice)).toHaveCount(0);
