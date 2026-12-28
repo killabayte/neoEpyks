@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { expect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
+import { expect, type Browser, type BrowserContextOptions, type Page, type WebSocketRoute } from "@playwright/test";
 import { db, keys, site } from "../playwright.config";
 
 export function links(): string[] {
@@ -27,6 +27,57 @@ export async function enter(browser: Browser, link: string, name: string): Promi
 
 /** What the page does by itself when a person returns to it. */
 export const look = (page: Page) => page.evaluate(() => void dispatchEvent(new Event("focus")));
+
+export const contact = (page: Page, name: string) => page.getByRole("listitem").getByRole("button", { name });
+export const field = (page: Page) => page.getByRole("textbox", { name: "Message" });
+/** The days and the messages, an incoming one begins with the letter of the portrait. */
+export const messages = (page: Page) => page.getByRole("region", { name: "Messages" }).getByRole("listitem");
+
+/** Two people, the first has opened the conversation. Names are unique, because all tests share one household. */
+export async function couple(browser: Browser, one: string, two: string): Promise<[Page, Page]> {
+  const first = await enter(browser, invite(), one);
+  const second = await enter(browser, invite(), two);
+  await look(first);
+  await contact(first, two).click();
+  return [first, second];
+}
+
+export async function write(page: Page, text: string): Promise<void> {
+  await field(page).fill(text);
+  await field(page).press("Enter");
+}
+
+/** Loads the page again with a hand on its line to the server and on its network. */
+export async function line(page: Page) {
+  const lines: WebSocketRoute[] = [];
+  let down = false;
+  let muted = false;
+  await page.routeWebSocket(/\/api\/ws/, async (socket) => {
+    if (down) return socket.close();
+    const server = socket.connectToServer();
+    server.onMessage((word) => muted || socket.send(word));
+    lines.push(socket);
+  });
+  await page.reload();
+  await expect.poll(() => lines.length).toBe(1);
+  return {
+    lines,
+    /** From now on the page hears only what the test says. Other tests make news for everybody, too. */
+    mute: () => void (muted = true),
+    say: (word: string) => lines.at(-1)!.send(word),
+    /** Only the line breaks. */
+    cut: () => lines.at(-1)!.close(),
+    async disconnect() {
+      down = true;
+      await page.route("**/api/**", (route) => route.abort());
+      await lines.at(-1)!.close();
+    },
+    async connect() {
+      down = false;
+      await page.unroute("**/api/**");
+    },
+  };
+}
 
 /** Opens a link in its own browser profile and keeps its peer connections for heard(). */
 export async function person(browser: Browser, link: string, options: BrowserContextOptions = {}): Promise<Page> {

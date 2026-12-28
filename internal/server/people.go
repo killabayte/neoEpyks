@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log"
@@ -15,7 +16,10 @@ const sessionCookie = "__Host-session"
 // The browser draws the secret itself, so it can repeat a request whose answer was lost.
 var sessionSecret = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-type people struct{ store *store.Store }
+type people struct {
+	store *store.Store
+	hub   *hub
+}
 
 func (p people) join(w http.ResponseWriter, r *http.Request) {
 	var body struct{ Invite, Session, Name string }
@@ -31,6 +35,7 @@ func (p people) join(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		fail(w, "join", err)
 	default:
+		p.hub.tell(func(string) bool { return true }) // a new contact for everybody
 		remember(w, body.Session)
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -59,7 +64,8 @@ func (p people) signedIn(next func(http.ResponseWriter, *http.Request, store.Ses
 // message is on its way, and it must not arrive a second time or under another name.
 func (p people) asDevice(next func(http.ResponseWriter, *http.Request, store.Session)) http.HandlerFunc {
 	return p.signedIn(func(w http.ResponseWriter, r *http.Request, me store.Session) {
-		if r.Header.Get("Device") != me.Device {
+		// A browser cannot send a header when it opens a WebSocket.
+		if cmp.Or(r.Header.Get("Device"), r.URL.Query().Get("device")) != me.Device {
 			w.WriteHeader(http.StatusGone)
 			return
 		}

@@ -45,7 +45,7 @@ The people and their messages are kept in `neoepyks.db`, which `make dev` create
 
 Choose somebody in the contacts and write. They need not be there: the message waits on the server, and the contacts show how many are unread. Without a connection it waits in your browser and is sent later, once, also after a reload.
 
-A conversation does not update by itself yet ([issue 8](https://github.com/killabayte/neoEpyks/issues/8)). It asks for news when you open it, when you send something and when you return to the window. Calls from the contacts are [issue 9](https://github.com/killabayte/neoEpyks/issues/9).
+New messages appear by themselves, and the title of the tab counts them. There is no sound and no notification yet. Calls from the contacts are [issue 9](https://github.com/killabayte/neoEpyks/issues/9).
 
 ## Development
 

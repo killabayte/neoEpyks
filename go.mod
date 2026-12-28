@@ -3,6 +3,7 @@ module github.com/killabayte/neoEpyks
 go 1.27.5
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	modernc.org/sqlite v1.64.0
 )

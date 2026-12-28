@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { TargetedSubmitEvent } from "preact";
 import { accept, visit, type Home, type Invitation, type Visit } from "./household";
+import { listen, onReturn } from "./live";
 import { Outbox } from "./messages";
 import { Icon, Privacy, ProblemPage, initials } from "./screens";
 import { other, speak, t } from "./texts";
@@ -10,25 +11,22 @@ import { Portrait, Thread } from "./thread";
 export function Household(props: { invitation: Invitation | undefined }) {
   const [home, setHome] = useState<Visit | "loading">("loading");
   const [invitation, setInvitation] = useState<Invitation | "refused" | undefined>(props.invitation);
-  const visits = useRef(0);
+  const running = useRef(Promise.resolve());
+  const next = useRef<Promise<void> | undefined>(undefined);
+  const missed = useRef(false); // some answer did not arrive, and the page may lack something
 
-  // Who is already in stays in when the network fails, and nobody loses a half-written name.
-  const refresh = async () => {
-    const latest = ++visits.current;
+  // One visit at a time. Whoever asks meanwhile shares the one after it, so nobody gets an answer from before.
+  const refresh = () => next.current ??= running.current = running.current.then(async () => {
+    next.current = undefined;
+    missed.current = false;
     const now = await visit();
-    if (latest === visits.current) setHome((before) => (now === "unreachable" && before !== "loading" ? before : now));
-  };
+    if (now === "unreachable") missed.current = true;
+    // Who is already in stays in when the network fails, and nobody loses a half-written name.
+    setHome((before) => (now === "unreachable" && before !== "loading" ? before : now));
+  });
   useEffect(() => {
     void refresh();
-    const back = () => document.hidden || void refresh();
-    addEventListener("focus", refresh);
-    addEventListener("online", refresh);
-    document.addEventListener("visibilitychange", back);
-    return () => {
-      removeEventListener("focus", refresh);
-      removeEventListener("online", refresh);
-      document.removeEventListener("visibilitychange", back);
-    };
+    return onReturn(refresh);
   }, []);
 
   // People come back through the link in their messenger. It is only an entrance then, used or not.
@@ -39,7 +37,7 @@ export function Household(props: { invitation: Invitation | undefined }) {
     history.replaceState(history.state, "", location.pathname);
   }, [inside]);
 
-  if (typeof home === "object") return <Window key={home.device} home={home} refresh={refresh} />;
+  if (typeof home === "object") return <Window key={home.device} home={home} refresh={refresh} missed={missed} />;
   if (home === "loading") return <main class="welcome"><div class="brand">neoEpyks</div></main>;
   if (home === "unreachable") return <ProblemPage problem="server" retry={refresh} />;
   if (invitation === "refused") return <ProblemPage problem="invitation" />;
@@ -93,12 +91,27 @@ function Invited({ invitation, entered, refused }: {
   );
 }
 
-function Window({ home, refresh }: { home: Home; refresh: () => Promise<void> }) {
+function Window({ home, refresh, missed }: {
+  home: Home;
+  refresh: () => Promise<void>;
+  missed: { current: boolean };
+}) {
   const { me, people } = home;
   const [, redraw] = useState(0);
   const [outbox] = useState(() => new Outbox(me.id, home.device, () => redraw((n) => n + 1), refresh));
   useEffect(() => void outbox.flush(), [home]);
   useEffect(() => () => outbox.stop(), []);
+  useEffect(() => listen(home.device, (word) => {
+    if (word === "changed" || missed.current) void refresh();
+  }, refresh), []);
+
+  // What is read at once never gets there.
+  const unread = people.reduce((sum, person) => sum + person.unread, 0);
+  useEffect(() => {
+    const timer = setTimeout(() => (document.title = unread ? `(${unread}) neoEpyks` : "neoEpyks"), unread ? 1000 : 0);
+    return () => clearTimeout(timer);
+  }, [unread]);
+  useEffect(() => () => void (document.title = "neoEpyks"), []);
 
   // The browser's own Back leads from a conversation to the contacts, and a reload stays in it.
   const [chosen, setChosen] = useState<string | undefined>(history.state?.person);
@@ -142,7 +155,7 @@ function Window({ home, refresh }: { home: Home; refresh: () => Promise<void> })
           ))}
         </ul>
       </aside>
-      {person ? <Thread key={person.id} home={home} person={person} outbox={outbox} refresh={refresh} /> : (
+      {person ? <Thread key={person.id} home={home} person={person} outbox={outbox} refresh={refresh} missed={missed} /> : (
         <section class="empty">
           <h1>{t.welcome(me.name)}</h1>
           <p>{t.signedIn}</p>

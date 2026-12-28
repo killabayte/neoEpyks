@@ -260,6 +260,9 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 .contact[aria-current] { background: #c7ecfc; font-weight: 500; }
 .contact:focus-visible, .history:focus-visible { outline-offset: -3px; }
 .unread { position: relative; margin-left: auto; font-weight: 600; color: #9b4600; }
+/* In the open conversation most messages are read as they arrive. */
+.contact[aria-current] .unread { animation: unread 0s 1s backwards; }
+@keyframes unread { from { visibility: hidden; } }
 .spoken { position: absolute; overflow: hidden; clip-path: inset(50%); width: 1px; height: 1px; white-space: nowrap; }
 @media (hover: hover) {
   .contacts .contact:hover { background: #ddf5fd; }

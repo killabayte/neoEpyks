@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -95,10 +96,11 @@ func (s *Store) Direct(account, other string) (string, error) {
 }
 
 // Send appends a message to a conversation. When it returns without an error, the message is on the disk. The same
-// message again returns the first event and appends nothing.
-func (s *Store) Send(room string, from Session, m Message) (Event, error) {
-	e := Event{Message: m, From: from.ID}
-	err := s.write(func(tx *sql.Tx) error {
+// message again returns the first event and appends nothing. concerns are the accounts for which there is news now.
+func (s *Store) Send(room string, from Session, m Message) (e Event, concerns []string, err error) {
+	e = Event{Message: m, From: from.ID}
+	var members string
+	err = s.write(func(tx *sql.Tx) error {
 		if err := member(tx, room, from.ID); err != nil {
 			return err
 		}
@@ -116,11 +118,17 @@ func (s *Store) Send(room string, from Session, m Message) (Event, error) {
 			return err
 		}
 		e.At = time.Now().UnixMilli()
-		return tx.QueryRow(`INSERT INTO events (room_id, seq, sender_device_id, message_id, version, payload, committed_at)
+		if err := tx.QueryRow(`INSERT INTO events (room_id, seq, sender_device_id, message_id, version, payload, committed_at)
 			SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, ?6 FROM events WHERE room_id = ?1 RETURNING seq`,
-			room, from.Device, m.ID, m.Version, m.Payload, e.At).Scan(&e.Seq)
+			room, from.Device, m.ID, m.Version, m.Payload, e.At).Scan(&e.Seq); err != nil {
+			return err
+		}
+		return tx.QueryRow("SELECT group_concat(account_id, ' ') FROM members WHERE room_id = ?", room).Scan(&members)
 	})
-	return e, err
+	if err != nil {
+		return Event{}, nil, err
+	}
+	return e, strings.Fields(members), nil
 }
 
 // Events returns a page of a conversation in its order: what follows the given place, or the end if that is negative.
@@ -147,17 +155,23 @@ func (s *Store) Events(room, account string, after int64) ([]Event, error) {
 	return events, rows.Err()
 }
 
-// See remembers how far a person has read. It never goes back, and nobody else learns it.
-func (s *Store) See(room, account string, seq int64) error {
-	result, err := s.db.Exec(`UPDATE members SET seen_seq = max(seen_seq, ?3) WHERE room_id = ?1 AND account_id = ?2
-		AND ?3 <= (SELECT MAX(seq) FROM events WHERE room_id = ?1)`, room, account, seq)
-	if err != nil {
+// See remembers how far a person has read and tells whether that is further than before. It never goes back, and
+// nobody else learns it.
+func (s *Store) See(room, account string, seq int64) (further bool, err error) {
+	err = s.write(func(tx *sql.Tx) error {
+		var seen, last int64
+		err := tx.QueryRow(`SELECT seen_seq, (SELECT COALESCE(MAX(seq), 0) FROM events WHERE room_id = ?1)
+			FROM members WHERE room_id = ?1 AND account_id = ?2`, room, account).Scan(&seen, &last)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && seq > last {
+			return ErrNoRoom
+		} else if err != nil || seq <= seen {
+			return err
+		}
+		further = true
+		_, err = tx.Exec("UPDATE members SET seen_seq = ? WHERE room_id = ? AND account_id = ?", seq, room, account)
 		return err
-	}
-	if n, err := result.RowsAffected(); err != nil || n == 0 {
-		return errors.Join(err, ErrNoRoom)
-	}
-	return nil
+	})
+	return further && err == nil, err
 }
 
 // member keeps everybody out who does not belong to a conversation. They cannot tell whether it exists.
