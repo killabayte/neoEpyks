@@ -349,6 +349,7 @@ for (const news of ["first", "last"]) test(`both call again, one does not come i
   await explained(bob, "No connection to neoEpyks");
   const later = bob.waitForResponse("**/api/home");
   failed();
+  await look(bob);
   await later;
   await interrupted(alice);
   await bob.waitForTimeout(500);
