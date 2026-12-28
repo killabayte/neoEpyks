@@ -75,7 +75,7 @@ export class Call {
   /** Screens of the others by the ID of their showing. LiveKit still lists a track while it announces that it is gone. */
   #screens = new Map<string, SharedScreen & { track: RemoteTrack; person: Participant }>();
   /** What the server said last: the last screen that was shown, and whether the other person shows it now. */
-  #latest = "";
+  latest = "";
   #watching = false;
   #choosing = false;
   #showing: Showing | undefined;
@@ -140,7 +140,7 @@ export class Call {
   async showScreen(): Promise<void> {
     const room = this.#room;
     if (!room || this.#choosing || this.#showing) return;
-    const showing: Showing = { id: random(16), after: this.#latest, mine: false };
+    const showing: Showing = { id: random(16), after: this.latest, mine: false };
     // Whatever ends the showing removes it from here, and each step below looks whether it is still there.
     const over = () => this.#showing !== showing;
     this.#showing = showing;
@@ -163,12 +163,18 @@ export class Call {
 
       const turn = await new Promise<Turn>((resolve) => {
         showing.settle = resolve;
-        void this.turns.take(showing.id, showing.after).then(resolve);
+        void this.turns.take(showing.id, showing.after).then((turn) => {
+          if (turn === "mine" && this.latest === showing.after) {
+            this.latest = showing.id;
+            this.#watching = false;
+          }
+          // The capture ended meanwhile, perhaps before the server gave it the turn.
+          if (turn !== "taken" && over()) this.turns.giveBack(showing.id);
+          resolve(turn);
+        });
       });
       if (over() || turn !== "mine") return this.#end(showing, turn === "unknown");
       showing.mine = true;
-      this.#latest = showing.id;
-      this.#watching = false;
       this.#showLive();
       // The others find it by its name. Only the full size: by default LiveKit adds a half-size copy, and on a dip in
       // bandwidth the browser sends just that one for many seconds, and nobody can read it.
@@ -186,10 +192,10 @@ export class Call {
 
   /** What the server says about the turns. The IDs never come back, so an ID that is neither old nor new is a later one. */
   follow(show: string, presenter: "me" | "other" | undefined): void {
-    this.#latest = show;
+    this.latest = show;
     this.#watching = presenter === "other";
     const showing = this.#showing;
-    // The capture ended before the server gave it the turn.
+    // The request for it reached the server after this page had given up.
     if (presenter === "me" && show !== showing?.id) this.turns.giveBack(show);
     if (showing && show !== showing.after) {
       if (show === showing.id && presenter === "me") showing.settle?.("mine"); // perhaps the answer got lost
@@ -278,7 +284,7 @@ export class Call {
       speaking: p.isSpeaking && p.isMicrophoneEnabled,
       muted: !p.isMicrophoneEnabled,
     });
-    const screen = this.#watching && !this.#showing?.mine ? this.#screens.get(this.#latest) : undefined;
+    const screen = this.#watching && !this.#showing?.mine ? this.#screens.get(this.latest) : undefined;
     this.#show({
       phase: "live",
       people: [room.localParticipant, ...room.remoteParticipants.values()].map(person),

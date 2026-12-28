@@ -1,6 +1,6 @@
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Page, type Request, type Route, type WebSocketRoute } from "@playwright/test";
 import { documentTitle } from "../playwright.config";
-import { aliceAndBob, button, call, everybodyLeaves, heard, line, look, pair } from "./people";
+import { aliceAndBob, button, call, everybodyLeaves, fresh, heard, line, look, pair } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -59,7 +59,8 @@ const blur = (blank: Page, picture: string, original: string) =>
     [picture, original],
   );
 
-test("a document can be read on the other side", async ({ browser, page: blank }) => {
+test("a document can be read on the other side", async ({ browser }) => {
+  const blank = await (await fresh(browser)).newPage();
   const [alice, bob] = await pair(browser);
   const letter = await openDocument(alice);
   const original = `data:image/png;base64,${(await letter.screenshot()).toString("base64")}`;
@@ -167,8 +168,9 @@ const watchCaptures = (page: Page) => page.evaluate(() => {
 const captures = (page: Page) => page.evaluate(() => (window as any).captures.map((track: MediaStreamTrack) => track.readyState));
 const sharing = (page: Page) => page.getByText("You’re sharing your screen");
 
-/** The account that has the turn, as the server knows it. */
+/** The account that has the turn, and the last screen that was shown, as the server knows them. */
 const presenter = (page: Page) => page.evaluate(async () => (await (await fetch("/api/home")).json()).call.presenter);
+const latest = (page: Page) => page.evaluate(async () => (await (await fetch("/api/home")).json()).call.show);
 
 /** Holds the page's requests for a turn, or the answers to them, until the returned function is called. */
 async function hold(page: Page, what: "requests" | "answers") {
@@ -176,21 +178,21 @@ async function hold(page: Page, what: "requests" | "answers") {
   const released = new Promise<void>((resolve) => (release = resolve));
   let arrived = () => {};
   const held = new Promise<void>((resolve) => (arrived = resolve));
-  await page.route("**/api/calls/*/show", async (route) => {
+  let done = () => {};
+  const handled = new Promise<void>((resolve) => (done = resolve));
+  const handler = async (route: Route) => {
     if (!route.request().postDataJSON().to) return route.continue(); // it gives the turn back
-    if (what === "requests") {
-      arrived();
-      await released;
-      return route.continue();
-    }
-    const response = await route.fetch();
+    const response = what === "answers" ? await route.fetch() : undefined;
     arrived();
     await released;
-    await route.fulfill({ response });
-  });
+    await (response ? route.fulfill({ response }) : route.continue());
+    done();
+  };
+  await page.route("**/api/calls/*/show", handler);
   return { held, release: async () => {
     release();
-    await page.unrouteAll({ behavior: "wait" });
+    await handled;
+    await page.unroute("**/api/calls/*/show", handler);
   } };
 }
 
@@ -356,14 +358,73 @@ for (const how of ["the window closes", "the person stops"]) {
     else await letter.close();
     await expect.poll(() => captures(alice)).toEqual(["ended"]);
     await expect(button(alice, "Show my screen")).toBeVisible();
-    const taken = alice.waitForResponse("**/api/calls/*/show");
+    // Only the answer itself can tell her that she has it now.
+    await alice.route("**/api/home", (route) => route.abort());
     await requests.release();
-    await taken;
+    await expect.poll(() => latest(bob)).toMatch(/./);
     await expect.poll(() => presenter(bob)).toBeUndefined();
     await expect(screen(bob)).toHaveCount(0);
     await expect(sharing(alice)).toHaveCount(0);
   });
 }
+
+test("a request that reaches the server after the page gave up leaves nobody with the turn", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  await openDocument(alice);
+  let request: Request | undefined;
+  await alice.route("**/api/calls/*/show", (route) => {
+    request = route.request();
+    return route.abort();
+  }, { times: 1 });
+  await show(alice);
+  await expect(alice.getByText("Couldn’t show your screen")).toBeVisible();
+  expect((await alice.request.fetch(request!)).status()).toBe(200);
+  await expect.poll(() => latest(bob)).toMatch(/./);
+  await expect.poll(() => presenter(bob)).toBeUndefined();
+});
+
+test("stopping reaches the server in the end", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  await openDocument(alice);
+  await show(alice);
+  await expect(screen(bob)).toBeVisible();
+  await alice.route("**/api/home", (route) => route.abort());
+  let attempts = 0;
+  await alice.route("**/api/calls/*/show", (route) => attempts++ < 2 ? route.abort() : route.continue());
+  await button(alice, "Stop showing").click();
+  await expect.poll(() => presenter(bob)).toBeUndefined();
+  expect(attempts).toBe(3);
+});
+
+test("a late answer does not keep a screen that was replaced", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser);
+  const net = await line(alice);
+  await watchCaptures(alice);
+  await call(alice, bob);
+  await openDocument(alice);
+  const answers = await hold(alice, "answers");
+  await show(alice);
+  await expect(sharing(alice)).toBeVisible(); // a home told her
+  net.mute();
+  await show(bob);
+  await expect(sharing(bob)).toBeVisible();
+  // She asks who shows now, but the answer to her own first request comes before the one to this, and then nothing.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let homes = 0;
+  await alice.route("**/api/home", async (route) => {
+    if (homes++) return route.abort();
+    const response = await route.fetch();
+    await released;
+    await route.fulfill({ response });
+  });
+  net.say("changed");
+  await expect.poll(() => homes).toBe(1);
+  await answers.release();
+  release();
+  await expect.poll(() => captures(alice)).toEqual(["ended"]);
+  await expect(sharing(alice)).toHaveCount(0);
+});
 
 test("a lost answer does not matter", async ({ browser }) => {
   const [alice, bob] = await pair(browser);

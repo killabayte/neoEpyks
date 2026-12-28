@@ -39,7 +39,7 @@ export class Phone {
   /** A call that rings here, and one that did so for longer than any call does. */
   private ringing: { id: string; timer: number } | undefined;
   private expired: string | undefined;
-  /** When the server last said that something changed, when this window last asked what, and since when it is sure. */
+  /** Since when there is something new, when this window last asked for it, and when it was last sure of what it knows. */
   private news = 0;
   private asked = 0;
   private sure = 0;
@@ -105,11 +105,13 @@ export class Phone {
       };
     }
     const { held } = this;
-    this.asked = asked;
-    this.trust(asked);
-    if (call && call.id === held?.id && asked >= held.turn) {
-      const { show, presenter, person } = call;
-      held.call.follow(show, !presenter ? undefined : presenter === person ? "other" : call.page === page ? "me" : undefined);
+    if (asked >= (held?.turn ?? 0)) {
+      this.asked = asked;
+      this.trust(asked);
+      if (call && call.id === held?.id) {
+        const { show, presenter, person } = call;
+        held.call.follow(show, !presenter ? undefined : presenter === person ? "other" : call.page === page ? "me" : undefined);
+      }
     }
     // The server gave this window a call, but the answer got lost, and perhaps the person hung up before.
     if (!held && call?.page === page && asked >= (this.over.get(call.id) ?? 0)) return void this.end(call);
@@ -147,11 +149,7 @@ export class Phone {
     this.over.set(id, Infinity);
     this.changed();
     // Until the server knows it, the other person waits. To end a call twice does no harm.
-    let pause = 1000;
-    while (await ask(this.device, `/api/calls/${id}/end`, { page, from, failed }) === "unreachable") {
-      await new Promise((resolve) => setTimeout(resolve, pause));
-      pause = Math.min(2 * pause, 8000);
-    }
+    await this.insist(`/api/calls/${id}/end`, { page, from, failed });
     this.over.set(id, performance.now());
     await this.refresh();
   }
@@ -167,6 +165,15 @@ export class Phone {
     this.held = undefined;
   }
 
+  /** Asks again and again until there is an answer, or nobody needs it any more. */
+  private async insist(path: string, body: unknown, needed = () => true): Promise<void> {
+    let pause = 1000;
+    while (needed() && await ask(this.device, path, body) === "unreachable") {
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      pause = Math.min(2 * pause, 8000);
+    }
+  }
+
   private busy = () => this.held !== undefined;
 
   private hold(person: string, id?: string, from?: string): Held {
@@ -177,14 +184,15 @@ export class Phone {
       take: async (to, from) => {
         const asked = performance.now();
         const answer = await ask(this.device, `/api/calls/${held.id}/show`, { page, from, to });
-        if (typeof answer !== "string") {
-          held.turn = performance.now();
+        // Unless a home was faster: that one knows at least as much as this answer.
+        if (typeof answer !== "string" && call.latest === from) {
+          held.turn = this.news = performance.now();
           this.trust(asked);
         }
         void this.refresh();
         return typeof answer !== "string" ? "mine" : answer === "refused" ? "taken" : "unknown";
       },
-      giveBack: (from) => void ask(this.device, `/api/calls/${held.id}/show`, { page, from }),
+      giveBack: (from) => void this.insist(`/api/calls/${held.id}/show`, { page, from }, () => this.held === held),
     });
     const held: Held = { person, id, from, known: Infinity, turn: 0, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
     this.held = held;
