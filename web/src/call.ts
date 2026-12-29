@@ -157,10 +157,28 @@ export class Call {
     return true;
   }
 
+  /** Not through the room: that would open another microphone while this one is not published. */
   async setMuted(muted: boolean): Promise<void> {
-    await this.#room?.localParticipant.setMicrophoneEnabled(!muted);
+    await (muted ? this.#microphone!.mute() : this.#microphone!.unmute());
     this.#showLive();
   }
+
+  /** LiveKit publishes the microphone anew after a long interruption, but it does not say if it could not. */
+  async #speakAgain(room: Room): Promise<void> {
+    const microphone = this.#microphone!;
+    if (this.#over || this.#since === 0 || this.#isSent(microphone.mediaStreamTrack)) return;
+    try {
+      await microphone.restartTrack(); // after a failed publication the same capture track times out
+      if (this.#over) return microphone.stop();
+      await room.localParticipant.publishTrack(microphone);
+      this.#showLive();
+    } catch {
+      if (!this.#over) this.lost(false); // nobody shall speak without being heard
+    }
+  }
+
+  #isSent = (track: MediaStreamTrack | undefined): boolean => track !== undefined
+    && [...this.#room?.localParticipant.trackPublications.values() ?? []].some((sent) => sent.track?.mediaStreamTrack === track);
 
   /** Must run in the click handler: the browser opens its picker only after a user's action. */
   async showScreen(): Promise<void> {
@@ -333,8 +351,8 @@ export class Call {
     // It does not say if it could not do that. Nobody shall believe that the others see them.
     room.on(RoomEvent.Reconnected, () => {
       const camera = this.#camera;
-      const sent = [...room.localParticipant.videoTrackPublications.values()].some(({ track }) => track && track.mediaStreamTrack === camera?.track);
-      if (camera?.sent && !sent) this.#endCamera(camera, true);
+      if (camera?.sent && !this.#isSent(camera.track)) this.#endCamera(camera, true);
+      void this.#speakAgain(room);
     });
     room.on(RoomEvent.TrackSubscribed, (track, { trackName, source }, person) => {
       if (track.kind === Track.Kind.Audio) document.body.append(track.attach());
@@ -387,7 +405,7 @@ export class Call {
         name: nameOf(p),
         me,
         speaking: p.isSpeaking && p.isMicrophoneEnabled,
-        muted: !p.isMicrophoneEnabled,
+        muted: me ? this.#microphone!.isMuted : !p.isMicrophoneEnabled,
         camera: me ? this.#camera?.track : lost(p) ? undefined : this.#cameras.get(p)?.mediaStreamTrack,
       };
     };
@@ -405,9 +423,9 @@ export class Call {
     this.#show({
       phase: "live",
       people: group ? [...group, person(room.localParticipant)] : [room.localParticipant, ...others].map(person),
-      muted: !room.localParticipant.isMicrophoneEnabled,
+      muted: this.#microphone!.isMuted,
       // LiveKit says it of the other person long before it gives them up.
-      reconnecting: room.state !== ConnectionState.Connected || !group && others.some(lost),
+      reconnecting: room.state !== ConnectionState.Connected || !this.#isSent(this.#microphone!.mediaStreamTrack) || !group && others.some(lost),
       since: this.#since,
       // When LiveKit loses somebody, the picture stands still for a while before the track is gone.
       screen: screen && lost(screen.person) ? undefined : screen,
