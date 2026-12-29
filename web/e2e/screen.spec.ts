@@ -1,28 +1,7 @@
 import { expect, test, type Page, type Request, type Route, type WebSocketRoute } from "@playwright/test";
-import { documentTitle } from "../playwright.config";
-import { aliceAndBob, button, call, everybodyLeaves, fresh, heard, line, look, pair } from "./people";
+import { aliceAndBob, button, call, everybodyLeaves, fresh, heard, line, look, openDocument, pair, screen, show } from "./people";
 
 test.afterEach(everybodyLeaves);
-
-const passage =
-  "On 14 March the heating was switched off for 36 hours. Flat 27 paid 1,848.60, invoice KX-70915-B. " +
-  "Дедушка читает: счёт № 4096 от 12 июля, сумма 1 235,40, оплатить до 30 сентября. ";
-
-/** Opens a page of 14-point text next to the call, as another tab of the same browser. */
-async function openDocument(owner: Page): Promise<Page> {
-  const page = await owner.context().newPage();
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.setContent(`<title>${documentTitle}</title><p style="font: 14pt/1.5 serif">${passage.repeat(20)}</p>`);
-  return page;
-}
-
-/** Chrome brings the chosen tab to the front, so the owner comes back to the call before showing again. */
-async function show(owner: Page): Promise<void> {
-  await owner.bringToFront();
-  await button(owner, "Show my screen").click();
-}
-
-const screen = (page: Page, of = "Alice") => page.getByLabel(new RegExp(`^${of} \\w+’s screen$`));
 
 /** The latest frame that arrived, as a data URL. */
 const frame = (page: Page) =>

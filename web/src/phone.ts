@@ -1,5 +1,5 @@
 import { Call } from "./call";
-import { page, patience, type Home, type Ring } from "./household";
+import { page, patience, type Contact, type Home, type Ring } from "./household";
 import { ask } from "./messages";
 
 /** "network": the call broke. "media": it never connected. "server": neod does not answer. */
@@ -9,17 +9,24 @@ export type Problem = "microphone" | "network" | "media" | "server" | "elsewhere
 const longestRing = 35_000;
 
 interface Held {
-  /** The other account. */
-  person: string;
+  /** The other account, or the group. */
+  contact: string;
   /** Counts what this window tries. The server ignores what an earlier attempt still says after a later one began. */
   attempt: number;
   /** The call that this window did not hold when the person pressed the button. */
   beside: string | undefined;
-  /** Unknown until the server answered. */
+  /** The call that this window wants or has. Unknown while a new one begins. */
   id?: string;
-  /** The window that held the call when this one was asked to take it over. */
+  /** The place of the window that held the call when this one was asked to take it over. */
   from?: string;
-  /** What the server said before this moment does not know that this window holds the call. */
+  /** The call runs already, and its person is not in it yet. */
+  joins: boolean;
+  /** The place that the server named when it let this window in, together with who else was there. */
+  place?: string;
+  /** What the server said last about this call. */
+  ring?: Ring;
+  since: number;
+  /** What the server said before this moment does not know that this window holds the call. Infinity: it does not yet. */
   known: number;
   /** And what it said before this one can name a screen that this window has replaced. */
   turn: number;
@@ -40,12 +47,15 @@ interface Held {
 export class Phone {
   held: Held | undefined;
   /** Why the last attempt failed and when, until the person has read it or there is another call. */
-  problem: { person: string; problem: Problem; beside: string | undefined; since: number } | undefined;
+  problem: { contact: string; problem: Problem; beside: string | undefined; since: number } | undefined;
   /** Calls that ended here, and when the server knew it. What it said before still shows them. */
   private over = new Map<string, number>();
   /** The last call of this window did not work. Otherwise its person hung up. */
   private failed = false;
   private attempts = 0;
+  private me = "";
+  /** The call of this person in the last home. */
+  private seen: Ring | null = null;
   /** The call that rings here now, or that another window holds. */
   private beside: string | undefined;
   /** A call that rings here, and one that did so for longer than any call does. */
@@ -62,33 +72,43 @@ export class Phone {
   /** A call that rings for this person, or that another window holds. */
   other({ call, asked }: Home): Ring | undefined {
     if (!call || this.held || call.page === page || asked < (this.over.get(call.id) ?? 0)) return undefined;
-    return call.answered || call.id !== this.expired ? call : undefined;
+    return call.rings && call.id === this.expired ? undefined : call;
   }
 
-  /** The three that follow must run in a click handler. */
-  async dial(person: string): Promise<void> {
+  /**
+   * The three that follow must run in a click handler. In a group that is in a call already this comes in, and with the
+   * ID of that call it never begins another one.
+   */
+  async dial({ id, members }: Pick<Contact, "id" | "members">, call?: string): Promise<void> {
     if (this.busy()) return;
-    const held = this.hold(person);
+    const held = this.hold(id, call);
+    held.joins = call !== undefined;
     // Nobody rings who cannot be heard.
     if (!(await held.microphone)) return this.fail(held, "microphone");
     if (this.held !== held) return;
-    const ring = await ask<Ring | null>(this.device, "/api/calls", { account: person, page, attempt: held.attempt });
+    const whom = members ? { room: id, call } : { account: id };
+    const ring = await ask<Ring | null>(this.device, "/api/calls", { ...whom, page, attempt: held.attempt });
     if (this.held !== held) {
-      if (ring !== null && typeof ring === "object") void this.end(ring, false, held.attempt);
+      if (ring !== null && typeof ring === "object") void this.end(ring, false, held.attempt); // also if it was over meanwhile
       return;
     }
-    if (ring === null) return this.drop(); // busy, the conversation says so
+    if (ring === null) return this.drop(); // busy or over, the conversation says so
     if (typeof ring === "string") return this.fail(held, ring === "refused" ? "elsewhere" : "server");
-    held.id = ring.id;
-    held.answered = ring.answered;
+    // A home can be faster than this answer. If it knows of this place, it knows more.
+    const now = this.seen?.place === ring.place ? this.seen! : ring;
+    held.id = now.id;
+    held.place = now.place;
+    held.answered = now.answered;
+    this.inform(held, now);
     this.confirm(held);
-    if (ring.answered) return this.join(held);
+    if (now.answered) return this.join(held);
     this.wait(held);
   }
 
   async answer(ring: Ring): Promise<void> {
     if (this.busy()) return;
-    const held = this.hold(ring.person, ring.id);
+    const held = this.hold(ring.contact, ring.id);
+    this.inform(held, ring);
     // At once: the browser's question about the microphone can outlast the ringing.
     const answer = await ask(this.device, `/api/calls/${ring.id}/answer`, { page, attempt: held.attempt });
     if (this.held !== held) return;
@@ -102,12 +122,16 @@ export class Phone {
   /** Brings the call into this window. */
   async take(ring: Ring): Promise<void> {
     if (this.busy()) return;
-    return this.join(this.hold(ring.person, ring.id, ring.page));
+    const held = this.hold(ring.contact, ring.id, ring.place);
+    this.inform(held, ring);
+    return this.join(held);
   }
 
   /** Compares the call in this window with what the server says now. */
-  follow({ call, lastCall, asked }: Home): void {
-    const rings = call?.incoming && !call.answered ? call.id : undefined;
+  follow({ me, people, call, lastCall, asked }: Home): void {
+    this.me = me.id;
+    this.seen = call;
+    const rings = call?.rings ? call.id : undefined;
     if (rings !== this.ringing?.id) {
       clearTimeout(this.ringing?.timer);
       this.ringing = rings === undefined ? undefined : {
@@ -126,14 +150,26 @@ export class Phone {
     if (asked >= (held?.turn ?? 0)) {
       this.asked = asked;
       this.trust(asked);
-      if (call && call.id === held?.id) {
-        const { show, presenter, person } = call;
-        held.call.follow(show, !presenter ? undefined : presenter === person ? "other" : call.page === page ? "me" : undefined);
-      }
+      // A home from before this window came in knows less than the word that let it in.
+      const old = held?.place !== undefined && held.place !== call?.place && asked < held.known;
+      if (call && call.id === held?.id && !old) this.inform(held, call);
     }
     // The server gave this window a call, but the answer got lost, and perhaps the person hung up before.
     if (!held && call?.page === page && asked >= (this.over.get(call.id) ?? 0)) return void this.end(call, this.failed);
-    if (!held || asked < held.known) return;
+    // The person still thinks about the microphone, or the request is on its way. Meanwhile what they pressed the button for
+    // can be gone: the call that runs, or the place in it that this window wants to take over.
+    if (held?.id && held.known === Infinity && asked >= held.since) {
+      const mine = call?.id === held.id && (call!.page === page || call!.place === held.from);
+      const runs = held.joins && !call && people.some((contact) => contact.members && contact.call?.id === held.id);
+      if (!mine && !runs) return this.drop();
+    }
+    if (!held) return;
+    if (asked < held.known) {
+      // Too old to say whether this window has the place. But the server has confirmed that, and an answer stays an answer.
+      if (held.known === Infinity || call?.id !== held.id || !call!.answered) return;
+      held.answered = true;
+      return void this.join(held);
+    }
     if (call?.id === held.id && call!.page === page) {
       if (!call!.answered) return;
       held.answered = true;
@@ -142,7 +178,15 @@ export class Phone {
     // Without a call the server either knows how this one ended, or it was started anew and forgot it.
     const broke = !call && (lastCall?.id === held.id ? lastCall!.interrupted && lastCall!.page === page : held.answered);
     if (broke) this.explain(held, "network", asked);
-    else this.drop(); // somebody hung up, another window took it, or there is a new call
+    else this.drop(); // it is over, another window took it, or there is a new call
+  }
+
+  /** Tells the call which screen is shown, and in a group who is in it. */
+  private inform(held: Held, ring: Ring): void {
+    held.ring = ring;
+    const { show, presenter, people } = ring;
+    held.call.follow(show, !presenter ? undefined : presenter !== this.me ? "other" : ring.page === page ? "me" : undefined,
+      people?.filter(({ id }) => id !== this.me));
   }
 
   /** A word of the server. "alive" also says that nothing changed, unless this window still has to ask what did. */
@@ -164,14 +208,14 @@ export class Phone {
     this.failed = false;
     this.drop();
     // Without an ID the server may know the call all the same, and then follow() ends it.
-    void (held?.id ? this.end({ id: held.id, page: held.from }, false, held.attempt) : this.refresh());
+    void (held?.id ? this.end({ id: held.id, place: held.from }, false, held.attempt) : this.refresh());
   }
 
   /**
    * If another window took the call meanwhile, it goes on and is shown again. failed: this one could not take it, and
    * the window that held it before keeps it, if it is still there.
    */
-  async end({ id, page: from }: Pick<Ring, "id" | "page">, failed = false, attempt = this.attempts): Promise<void> {
+  async end({ id, place: from }: Pick<Ring, "id" | "place">, failed = false, attempt = this.attempts): Promise<void> {
     this.over.set(id, Infinity);
     this.changed();
     // Until the server knows it, the other person waits. To end a call twice does no harm.
@@ -203,14 +247,14 @@ export class Phone {
 
   private busy = () => this.held !== undefined;
 
-  private hold(person: string, id?: string, from?: string): Held {
+  private hold(contact: string, id?: string, from?: string): Held {
     const call = new Call(this.changed, (elsewhere) => {
       if (elsewhere) void this.displaced(held);
       else this.fail(held, "network");
     }, {
       take: async (to, from) => {
         const asked = performance.now();
-        const answer = await ask(this.device, `/api/calls/${held.id}/show`, { page, from, to });
+        const answer = await ask(this.device, `/api/calls/${held.id}/show`, { page, from, to, attempt: held.attempt });
         // Unless a home was faster: that one knows at least as much as this answer.
         if (typeof answer !== "string" && call.latest === from) {
           held.turn = this.news = performance.now();
@@ -219,9 +263,9 @@ export class Phone {
         void this.refresh();
         return typeof answer !== "string" ? "mine" : answer === "refused" ? "taken" : "unknown";
       },
-      giveBack: (from) => void this.insist(`/api/calls/${held.id}/show`, { page, from }, () => this.held === held),
+      giveBack: (from) => void this.insist(`/api/calls/${held.id}/show`, { page, from, attempt: held.attempt }, () => this.held === held),
     });
-    const held: Held = { person, attempt: ++this.attempts, beside: this.beside, id, from, known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
+    const held: Held = { contact, attempt: ++this.attempts, beside: this.beside, id, from, joins: false, since: performance.now(), known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
     this.held = held;
     this.problem = undefined;
     this.changed();
@@ -239,19 +283,20 @@ export class Phone {
     if (access === "refused") return this.refused(held);
     if (typeof access === "string") return this.fail(held, "server");
     held.from = undefined;
-    held.answered ||= access.grant !== undefined;
+    // A home can have been faster here as well, and nobody takes back that they answered.
+    held.answered ||= access.grant !== undefined || this.seen?.id === held.id && this.seen!.answered;
     if (held.known === Infinity) this.confirm(held);
-    if (!access.grant) { // it still rings
+    if (!access.grant) { // it rang when the server wrote this
       held.joining = false;
-      return this.wait(held);
+      return held.answered ? this.join(held) : this.wait(held);
     }
     const joined = await held.call.join(access.grant);
     if (this.held !== held || joined === "stopped") return;
-    if (joined !== "joined") return this.fail(held, joined === "media" ? "media" : "network");
-    // The way in can have taken long. Nobody may hear a window that lost the call meanwhile.
+    // The way in can have taken long. A window that lost the call meanwhile does not get in, and nobody may hear it.
     const still = await this.access(held);
     if (this.held !== held) return;
     if (still === "refused") return this.refused(held);
+    if (joined !== "joined") return this.fail(held, joined === "media" ? "media" : "network");
     if (typeof still === "string") return this.fail(held, "server");
     if (!(await held.call.speak(held.muted))) this.fail(held, "network");
   }
@@ -270,7 +315,7 @@ export class Phone {
 
   /**
    * LiveKit keeps the window of a browser that came in last. That can be one that lost the call meanwhile, so the
-   * server decides whether this one comes in again.
+   * server decides whether this one comes in again. From the call of a group the server itself throws a window out.
    */
   private async displaced(held: Held): Promise<void> {
     if (this.held !== held) return;
@@ -281,7 +326,9 @@ export class Phone {
     if (this.held !== held) return;
     if (access === "refused") return this.refused(held);
     if (typeof access === "string") return this.fail(held, "server");
-    const again = this.hold(held.person, held.id);
+    const again = this.hold(held.contact, held.id);
+    if (held.ring) this.inform(again, held.ring);
+    again.place = held.place;
     again.muted = view.phase === "live" ? view.muted : held.muted;
     again.answered = true;
     this.confirm(again);
@@ -299,17 +346,17 @@ export class Phone {
     held.deadline = window.setTimeout(() => this.fail(held, "server"), longestRing);
   }
 
-  /** A call that does not work ends for both, so nobody waits for nothing. */
+  /** Whoever cannot be in the call leaves it, so nobody waits for nothing. */
   private fail(held: Held, problem: Problem): void {
     if (this.held !== held) return;
     this.failed = true;
     this.explain(held, problem);
-    void (held.id ? this.end({ id: held.id }, true, held.attempt) : this.refresh());
+    void (held.id ? this.end({ id: held.id, place: held.from }, true, held.attempt) : this.refresh());
   }
 
-  private explain({ person, beside }: Held, problem: Problem, since = performance.now()): void {
+  private explain({ contact, beside }: Held, problem: Problem, since = performance.now()): void {
     this.drop();
-    this.problem = { person, problem, beside, since };
+    this.problem = { contact, problem, beside, since };
     this.changed();
   }
 

@@ -168,7 +168,7 @@ test("a new sign-in in the same browser doubles nothing and shows nothing of som
   await expect(messages(two)).toHaveText(["Today", /^AHello/]);
 
   // She leaves a draft and a message that does not get through. Then the browser is somebody else's.
-  await one.route("**/events", (route) => route.abort());
+  await one.context().route("**/events", (route) => route.abort()); // its other tab would send the message
   await write(one, "Secret");
   await expect(messages(one).getByText("Not sent yet")).toBeVisible();
   await field(one).fill("Also secret");
@@ -177,7 +177,7 @@ test("a new sign-in in the same browser doubles nothing and shows nothing of som
   await tab.getByLabel("Your name").fill("Olga");
   await button(tab, "Accept the invitation").click();
   await expect(tab.getByRole("heading", { name: "Welcome, Olga!" })).toBeVisible();
-  await one.unroute("**/events");
+  await one.context().unroute("**/events");
   await look(one);
   await expect(one.locator(".profile")).toContainText("Olga");
   await contact(one, "Timur").click();

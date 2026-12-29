@@ -115,7 +115,7 @@ docker compose up -d --build --force-recreate
 docker compose ps
 ```
 
-Open the website and run the relay check again.
+Open the website and run the relay check again. Then reload every page that was open before the update, also those of your relatives: an old page may not ring any more.
 
 Docker keeps the household and the certificates in separate volumes. Never run `docker compose down -v`. It deletes both.
 
@@ -144,11 +144,13 @@ Choose somebody in the contacts and write. They need not be there: the message w
 
 New messages appear by themselves, and the title of the tab counts them. They make no sound.
 
-The plus beside the contacts begins a group of 3 to 15 people. Everybody in it reads the same conversation. Who belongs to a group is decided when it is made and cannot be changed yet, and a group cannot call yet.
+The plus beside the contacts begins a group of 3 to 15 people. Everybody in it reads the same conversation. Who belongs to a group is decided when it is made and cannot be changed yet.
 
 ## Call somebody
 
 The green button in a conversation calls. It rings for 30 seconds on every page that the other person has open, and the first one that answers has the call. A call ends for both when one hangs up, and what became of it stands in the conversation: how long it was, declined, busy or missed.
+
+In a group the button rings for everybody who is not in another call. The first answer begins the talk, and the others can still answer while it rings. Whoever declined, was busy or hung up sees in the conversation who is talking and can join. It does not matter who began the call. It goes on until only one person is left and it rings for nobody any more.
 
 The browser tries to reach the server directly. If the network blocks the usual ports, it can send sound and the shared screen through a relay on the same server, including over TLS on TCP port 443. Some networks block even this route.
 

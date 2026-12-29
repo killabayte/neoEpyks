@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"log"
@@ -18,12 +19,15 @@ var (
 	errOtherTurn = errors.New("another screen was shown meanwhile")
 )
 
-// calls are the calls that ring or run now, each under both of its accounts, so nobody can be in two. They live in
-// memory: a restart ends them. What stays of a call is a line in the conversation.
+// calls are the calls that ring or run now. Nobody is in two of them. They live in memory: a restart ends them. What stays
+// of a call is a line in the conversation. Everybody uses lock() and unlock().
 type calls struct {
-	media  media.Keys
+	media  media.Server
+	left   leavers
 	mu     sync.Mutex
-	active map[string]*call
+	news   []news               // what changed under the lock
+	rooms  map[string]*call     // the one call of a conversation
+	active map[string]*call     // the call that rings for an account, or that it is in
 	last   map[string]*lastCall // by device
 }
 
@@ -35,48 +39,99 @@ type lastCall struct {
 	Interrupted bool   `json:"interrupted"`
 }
 
+// news is a call that changed. outcome is what became of it, and nothing if it goes on.
+type news struct {
+	call    *call
+	outcome string
+}
+
 type call struct {
-	id, room       string
-	caller, callee side
-	began          time.Time
-	answered       time.Time // zero while it rings
+	id, room string
+	group    bool
+	caller   store.Session // began it, and can leave it like everybody else
+	sides    []*side       // everybody in the conversation
+	began    time.Time
+	answered time.Time // zero until the first one answers
 	// The last screen that was shown, also after it stopped: what somebody began before it can never win any more.
 	show      string
 	presenter *side // who shows it now
 }
 
-// side is one of the two people. While it rings, only the account of the callee is known.
+type state int
+
+const (
+	out   state = iota // was in another call, declined, missed it or left
+	rings              // on all devices
+	in                 // one window has the place, also while it connects or comes back
+)
+
+// side is one person in a call. What follows the state belongs to the window that has the place.
 type side struct {
 	account string
+	state   state
 	device  store.Session
-	page    string    // the window that holds the call
-	attempt int       // and which of its attempts to be in a call this is
-	there   time.Time // when that window was last connected
-	joined  bool      // it got into the LiveKit room at least once
+	page    string
+	attempt int       // which of its attempts to be in a call this is
+	there   time.Time // when the window was last connected
+	// A new one whenever a window gets the place, also the same window again. So a late request can tell which one it means.
+	place  string
+	since  time.Time // when the window got it
+	joined bool      // the window was let into the LiveKit room
+	// In a group it ends with the place.
+	open  context.Context
+	close context.CancelFunc
+	// The last attempt of each window that got the place or gave it up. A request to come in can arrive after both.
+	tried map[string]int
 }
 
-func (s *side) take(device store.Session, page string, attempt int) {
-	s.device, s.page, s.attempt, s.there = device, page, attempt, time.Now()
+func (s *side) tries(page string, attempt int) {
+	if s.tried == nil {
+		s.tried = map[string]int{}
+	}
+	s.tried[page] = max(s.tried[page], attempt)
 }
 
-// of returns the side of a device in this call. Every device of the callee is there while it rings.
-func (c *call) of(me store.Session) *side {
-	switch {
-	case me.Device == c.caller.device.Device:
-		return &c.caller
-	case me.Device == c.callee.device.Device, c.answered.IsZero() && me.ID == c.callee.account:
-		return &c.callee
+// spent tells that a window had a place in this attempt already, or gave it up. It gets no new one for it.
+func (s *side) spent(page string, attempt int) bool {
+	last, ok := s.tried[page]
+	return ok && attempt <= last
+}
+
+// participant is the name of a window in the LiveKit room. In a group nobody has the same one twice: whoever left may not
+// come back with an old grant, and to throw out the one who left must not hit the one who came again.
+func (c *call) participant(s *side) string {
+	if c.group {
+		return s.place
+	}
+	return s.device.Device
+}
+
+func (c *call) side(account string) *side {
+	for _, s := range c.sides {
+		if s.account == account {
+			return s
+		}
 	}
 	return nil
 }
 
-// outcome is what becomes of the call when this device ends it.
+// of returns the side of a device in this call. While it rings, that is every device of the person.
+func (c *call) of(me store.Session) *side {
+	if s := c.side(me.ID); s != nil && (s.state == rings || s.state == in && s.device.Device == me.Device) {
+		return s
+	}
+	return nil
+}
+
+// outcome is what becomes of a call that is over because this person left it.
 func (c *call) outcome(me store.Session) string {
 	switch {
 	case !c.answered.IsZero():
 		return "ended"
-	case me.ID == c.caller.account:
+	case me.ID == c.caller.ID:
 		return "cancelled"
+	case c.group:
+		return "missed"
 	}
 	return "declined"
 }
@@ -84,39 +139,90 @@ func (c *call) outcome(me store.Session) string {
 // callView is a call as one device sees it.
 type callView struct {
 	ID       string `json:"id"`
-	Person   string `json:"person"` // the other account
-	Incoming bool   `json:"incoming"`
-	Answered bool   `json:"answered"`
+	Contact  string `json:"contact"` // the other account, or the group
+	Caller   string `json:"caller"`
+	Rings    bool   `json:"rings"`          // for this person
+	Answered bool   `json:"answered"`       // by anybody
 	Page     string `json:"page,omitempty"` // the window of this device that holds the call
+	Place    string `json:"place,omitempty"`
 	Show     string `json:"show"`
 	// The account that shows its screen.
 	Presenter string `json:"presenter,omitempty"`
+	// Whoever is in the call of a group, or can still answer.
+	People []inCall `json:"people,omitempty"`
+}
+
+// inCall is somebody in the call of a group. For whom it still rings, there is no participant.
+type inCall struct {
+	ID          string `json:"id"`
+	Participant string `json:"participant,omitempty"`
 }
 
 func (c *call) view(me store.Session) *callView {
-	view := callView{ID: c.id, Person: c.callee.account, Answered: !c.answered.IsZero(), Page: c.of(me).page, Show: c.show}
+	my := c.of(me)
+	view := callView{ID: c.id, Contact: c.room, Caller: c.caller.ID, Rings: my.state == rings, Answered: !c.answered.IsZero(),
+		Page: my.page, Place: my.place, Show: c.show}
 	if c.presenter != nil {
 		view.Presenter = c.presenter.account
 	}
-	if me.ID == c.callee.account {
-		view.Person, view.Incoming = c.caller.account, true
+	for _, s := range c.sides {
+		switch {
+		case !c.group && s != my:
+			view.Contact = s.account
+		case c.group && s.state != out:
+			view.People = append(view.People, inCall{s.account, s.place})
+		}
 	}
 	return &view
 }
 
-// current returns the call of a device and the one before it, nil if there is none.
+// current returns the call of a device and the one before it, nil if there is none. It needs the lock.
 func (cs *calls) current(me store.Session) (*callView, *lastCall) {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
 	if c := cs.active[me.ID]; c != nil && c.of(me) != nil {
 		return c.view(me), cs.last[me.Device]
 	}
 	return nil, cs.last[me.Device]
 }
 
-// windows are the one that asks and the one that held the call as its person saw it. That is none while it rings for
-// them. A window counts its attempts to be in a call. A request that comes late does nothing if another window took the
-// call meanwhile, or the same one in a later attempt.
+// running is the call of a group, for whoever may still come in.
+type running struct {
+	ID     string   `json:"id"`
+	People []string `json:"people"` // the accounts in it
+}
+
+// running returns the call of a conversation, nil if there is none. It needs the lock.
+func (cs *calls) running(room string) *running {
+	c := cs.rooms[room]
+	if c == nil {
+		return nil
+	}
+	call := &running{ID: c.id}
+	for _, s := range c.sides {
+		if s.state == in {
+			call.People = append(call.People, s.account)
+		}
+	}
+	return call
+}
+
+// admits returns what ends when a window with this grant loses its place in the call, and nothing if it has none.
+func (p people) admits(me store.Session, call, participant string) context.Context {
+	p.lock()
+	defer p.unlock()
+	c := p.calls.active[me.ID]
+	if c == nil || c.id != call {
+		return nil
+	}
+	s := c.of(me)
+	if s == nil || s.state != in || c.participant(s) != participant {
+		return nil
+	}
+	return s.open
+}
+
+// windows are the one that asks and the place that its person saw, of another window. That is none while it rings for them.
+// A window counts its attempts to be in a call. A request that comes late does nothing if another window took the call
+// meanwhile, or the same one in a later attempt.
 type windows struct {
 	Page, From string
 	Attempt    int
@@ -126,10 +232,74 @@ func (w windows) know(s *side) bool {
 	if s.page == w.Page {
 		return w.Attempt >= s.attempt
 	}
-	return s.page == w.From
+	return s.place == w.From
 }
 
-// find returns a call and the side of a device in it. It needs the lock, like remove.
+// lock begins a step. Time counts before anybody's request: whoever ran out of it is out, even if watch() did not come by yet.
+func (p people) lock() {
+	p.calls.mu.Lock()
+	for _, c := range p.calls.rooms {
+		p.expire(c)
+	}
+}
+
+// unlock ends a step. It writes the line of each call that ended in it, and tells everybody in the conversation.
+func (p people) unlock() {
+	all := p.calls.news
+	p.calls.news = nil
+	p.calls.mu.Unlock()
+	for _, n := range all {
+		if n.outcome != "" {
+			p.record(n.call, n.outcome)
+		}
+		// Everybody in the conversation, also whoever is not in the call.
+		p.hub.tell(func(account string) bool { return n.call.side(account) != nil })
+	}
+}
+
+// tick is a step in which nobody does anything. The time that a window was away counts before it is back.
+func (p people) tick() {
+	p.lock()
+	p.unlock()
+}
+
+// changed needs the lock, like everything from here to startCall.
+func (cs *calls) changed(c *call, outcome string) {
+	for i, n := range cs.news {
+		if n.call == c {
+			cs.news[i].outcome = outcome // it was not over before
+			return
+		}
+	}
+	cs.news = append(cs.news, news{c, outcome})
+}
+
+// expire takes out of a call whoever does not answer or left without a word.
+func (p people) expire(c *call) {
+	outcome, broke := "missed", false
+	if !c.answered.IsZero() {
+		outcome = "ended"
+	}
+	for _, s := range c.sides {
+		if s.state == in && p.hub.shows(s.page) {
+			s.there = time.Now()
+		}
+		switch {
+		case s.state == rings && time.Since(c.began) > p.pace.ring:
+		case s.state != in || c.answered.IsZero():
+			continue
+		// The window is gone, or perhaps nobody answers the browser's question about the microphone.
+		case time.Since(s.there) > p.pace.miss, !s.joined && min(time.Since(c.answered), time.Since(s.since)) > p.pace.miss:
+			broke = true
+		default:
+			continue
+		}
+		p.calls.release(c, s, true)
+	}
+	p.calls.settle(c, outcome, broke)
+}
+
+// find returns a call and the side of a device in it.
 func (cs *calls) find(id string, me store.Session) (*call, *side, error) {
 	if c := cs.active[me.ID]; c != nil && c.id == id {
 		if side := c.of(me); side != nil {
@@ -139,21 +309,139 @@ func (cs *calls) find(id string, me store.Session) (*call, *side, error) {
 	return nil, nil, errNoCall
 }
 
-// remove ends a call. Whoever removes it also writes its line, so there is exactly one. interrupted: nobody hung up.
-func (cs *calls) remove(c *call, interrupted bool) {
-	for _, side := range []side{c.caller, c.callee} {
-		delete(cs.active, side.account)
-		if !c.answered.IsZero() {
-			cs.last[side.device.Device] = &lastCall{c.id, side.page, interrupted}
+// take gives the place of a person to a window. Whoever comes to somebody who is in the call already begins the talk.
+func (cs *calls) take(c *call, s *side, me store.Session, page string, attempt int) {
+	now := time.Now()
+	if s.state != in {
+		if c.answered.IsZero() && c.count(in) > 0 {
+			c.answered = now
 		}
+		s.state = in
+		cs.active[s.account] = c
+	}
+	if s.device.Device != me.Device || s.page != page || s.attempt != attempt || s.place == "" {
+		cs.throwOut(c, s)
+		s.place, s.since, s.joined, s.open = rand.Text(), now, false, context.Background()
+		if c.group {
+			s.open, s.close = context.WithCancel(s.open)
+		}
+		s.tries(page, attempt)
+	}
+	s.device, s.page, s.attempt, s.there = me, page, attempt, now
+	cs.changed(c, "")
+}
+
+// throwOut takes the place from a window. In a pair the call is over then, or LiveKit itself puts one window in the place of
+// the other.
+func (cs *calls) throwOut(c *call, s *side) {
+	switch {
+	case s.close == nil:
+	case s.joined:
+		go cs.remove(leaver{c.id, s.place}, s.close)
+	default:
+		s.close() // it never had a grant
+	}
+	s.place, s.open, s.close = "", nil, nil
+}
+
+// leaver is a window that has to leave a LiveKit room.
+type leaver struct{ room, participant string }
+
+// leavers are those that LiveKit did not confirm to be gone. The end of the call does not help: two pages that have lost this
+// server can still hear each other.
+type leavers struct {
+	mu  sync.Mutex
+	all []leaver
+}
+
+// remove gets a window out of a LiveKit room. LiveKit tells the window why, if it answers at once. Then every connection of
+// the window ends, also one that LiveKit did not let in yet, and without one nobody gets into the room. What LiveKit made of
+// the last one goes as well.
+func (cs *calls) remove(who leaver, disconnect func()) {
+	time.AfterFunc(time.Second, disconnect)
+	cs.media.Remove(who.room, who.participant)
+	disconnect()
+	time.Sleep(time.Second)
+	err := cs.media.Remove(who.room, who.participant)
+	if err == nil {
+		return
+	}
+	log.Printf("LiveKit does not remove a participant, trying again: %v", err)
+	cs.left.mu.Lock()
+	defer cs.left.mu.Unlock()
+	if cs.left.all = append(cs.left.all, who); len(cs.left.all) == 1 {
+		go cs.insist()
 	}
 }
 
-// startCall rings at all devices of a person. No call in the answer means that they are busy.
+// insist asks LiveKit until everybody has left who has to. There is one request at a time, however many wait.
+func (cs *calls) insist() {
+	pause := time.Second
+	for waiting := true; waiting; {
+		time.Sleep(pause)
+		cs.left.mu.Lock()
+		who := cs.left.all[0]
+		cs.left.mu.Unlock()
+		err := cs.media.Remove(who.room, who.participant)
+		cs.left.mu.Lock()
+		cs.left.all = cs.left.all[1:]
+		if err == nil {
+			pause = 0
+		} else {
+			cs.left.all = append(cs.left.all, who) // after the others
+			pause = max(time.Second, min(2*pause, time.Minute))
+		}
+		waiting = len(cs.left.all) > 0
+		cs.left.mu.Unlock()
+	}
+}
+
+// release takes a person out of a call. interrupted: nobody hung up.
+func (cs *calls) release(c *call, s *side, interrupted bool) {
+	if s.state == out {
+		return
+	}
+	if s.state == in && !c.answered.IsZero() {
+		cs.last[s.device.Device] = &lastCall{c.id, s.page, interrupted}
+	}
+	if c.presenter == s {
+		c.presenter = nil
+	}
+	cs.throwOut(c, s)
+	s.state, s.page, s.attempt = out, "", 0
+	delete(cs.active, s.account)
+	cs.changed(c, "")
+}
+
+func (c *call) count(what state) (n int) {
+	for _, s := range c.sides {
+		if s.state == what {
+			n++
+		}
+	}
+	return n
+}
+
+// settle ends a call in which nobody has anybody to talk to or to wait for. Between two people that is as soon as one of them
+// is out. outcome is what becomes of it then.
+func (cs *calls) settle(c *call, outcome string, interrupted bool) {
+	if talking := c.count(in); talking > 1 || talking == 1 && c.count(rings) > 0 {
+		return
+	}
+	for _, s := range c.sides {
+		cs.release(c, s, interrupted)
+	}
+	delete(cs.rooms, c.room)
+	cs.changed(c, outcome)
+}
+
+// startCall rings at all devices of a person, or of everybody in a group who is not in another call. If the group is in a
+// call already, it lets this person in, and with the ID of that call it never begins another one. No call in the answer
+// means that everybody is busy, or that the call is over.
 func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Session) {
 	var body struct {
-		Account, Page string
-		Attempt       int
+		Account, Room, Call, Page string
+		Attempt                   int
 	}
 	if !read(w, r, &body) {
 		return
@@ -162,69 +450,84 @@ func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Sessi
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	room, err := p.store.Direct(me.ID, body.Account)
+	var err error
+	room, group, members := body.Room, body.Room != "", []string{me.ID, body.Account}
+	if group {
+		members, err = p.store.Members(room, me.ID)
+	} else {
+		room, err = p.store.Direct(me.ID, body.Account)
+	}
 	if err != nil {
 		answer(w, nil, err)
 		return
 	}
-	c := &call{id: rand.Text(), room: room, began: time.Now()}
-	c.caller.account, c.callee.account = me.ID, body.Account
-	c.caller.take(me, body.Page, body.Attempt)
+	c := &call{id: rand.Text(), room: room, group: group, caller: me, began: time.Now()}
+	for _, account := range members {
+		c.sides = append(c.sides, &side{account: account})
+	}
 
-	busy := false
-	var left *call
-	p.calls.mu.Lock()
+	p.lock()
+	view, err := p.start(c, me, windows{Page: body.Page, Attempt: body.Attempt}, body.Call)
+	p.unlock()
+	answer(w, view, err)
+}
+
+// start decides what becomes of a new call. A person who wants to come into the call that runs names it.
+func (p people) start(c *call, me store.Session, asks windows, wanted string) (*callView, error) {
+	runs := p.calls.rooms[c.room]
+	if wanted != "" && (runs == nil || runs.id != wanted) {
+		return nil, nil // it ended meanwhile
+	}
 	// A window that is in a call does not begin another one. So it gave its earlier attempt up, and the word of it is still
 	// on its way, or it never heard that the call began.
-	if last := p.calls.active[me.ID]; last != nil {
-		if my := last.of(me); my != nil && my.page == body.Page && my.attempt < body.Attempt {
-			left = last
-			p.calls.remove(left, true)
+	if last := p.calls.active[me.ID]; last != nil && !(c.group && last == runs) {
+		if my := last.of(me); my != nil && my.page == asks.Page && my.attempt < asks.Attempt {
+			outcome := last.outcome(me)
+			p.calls.release(last, my, true)
+			p.calls.settle(last, outcome, true)
+			runs = p.calls.rooms[c.room]
 		}
 	}
-	mine, theirs := p.calls.active[me.ID], p.calls.active[body.Account]
-	switch {
-	case mine != nil && mine == theirs && mine.answered.IsZero() && mine.callee.account == me.ID:
-		// Both pressed the button at the same time, so they want to talk.
-		c = mine
-		c.callee.take(me, body.Page, body.Attempt)
-		c.answered = time.Now()
-	case mine != nil:
-		err = errElsewhere
-	case theirs != nil:
-		busy = true
-	default:
-		p.calls.active[me.ID], p.calls.active[body.Account] = c, c
-		go p.watch(c)
+	mine := p.calls.active[me.ID]
+	if runs != nil && (mine == nil || mine == runs) && runs.side(me.ID).lets(me, asks.Page, asks.Attempt) {
+		// Two pressed the button at the same time, so they want to talk. Or the others of a group talk already.
+		p.calls.take(runs, runs.side(me.ID), me, asks.Page, asks.Attempt)
+		return runs.view(me), nil
 	}
-	view := c.view(me)
-	p.calls.mu.Unlock()
+	if mine != nil {
+		return nil, errElsewhere
+	}
+	if runs != nil {
+		return nil, nil // it left that call again after this request
+	}
+	for _, s := range c.sides {
+		if s.account != me.ID && p.calls.active[s.account] == nil {
+			s.state = rings
+			p.calls.active[s.account] = c
+		}
+	}
+	if c.count(rings) == 0 {
+		p.calls.changed(c, "busy")
+		return nil, nil
+	}
+	p.calls.rooms[c.room] = c
+	p.calls.take(c, c.side(me.ID), me, asks.Page, asks.Attempt)
+	go p.watch(c)
+	return c.view(me), nil
+}
 
-	if left != nil {
-		p.record(left, left.outcome(me))
-	}
-	switch {
-	case err != nil:
-		answer(w, nil, err)
-	case busy:
-		p.record(c, "busy")
-		answer(w, nil, nil)
-	default:
-		p.tell(c)
-		answer(w, view, nil)
-	}
+// lets tells whether a window may take the place of its person: nobody has it, or the same window in an earlier attempt.
+func (s *side) lets(me store.Session, page string, attempt int) bool {
+	return !s.spent(page, attempt) && (s.state != in || s.device.Device == me.Device && s.page == page)
 }
 
 // answerCall lets the first device win. The same window may repeat the request.
 func (p people) answerCall(w http.ResponseWriter, r *http.Request, me store.Session) {
 	p.inCall(w, r, me, func(c *call, my *side, asks windows) (any, error) {
-		if my != &c.callee || !c.answered.IsZero() && my.page != asks.Page {
+		if my.state == in && (me.ID == c.caller.ID || my.page != asks.Page) {
 			return nil, errNoCall
 		}
-		my.take(me, asks.Page, asks.Attempt)
-		if c.answered.IsZero() {
-			c.answered = time.Now()
-		}
+		p.calls.take(c, my, me, asks.Page, asks.Attempt)
 		return struct{}{}, nil
 	})
 }
@@ -232,18 +535,18 @@ func (p people) answerCall(w http.ResponseWriter, r *http.Request, me store.Sess
 // joinCall gives the call to the window that asks, and once somebody answered lets it into the LiveKit room.
 func (p people) joinCall(w http.ResponseWriter, r *http.Request, me store.Session) {
 	p.inCall(w, r, me, func(c *call, my *side, asks windows) (any, error) {
-		if c.answered.IsZero() && my == &c.callee {
+		if my.state == rings {
 			return nil, errNoCall
 		}
 		if my.page != asks.Page && c.presenter == my {
 			c.presenter = nil // the other window was showing
 		}
-		my.take(me, asks.Page, asks.Attempt)
+		p.calls.take(c, my, me, asks.Page, asks.Attempt)
 		if c.answered.IsZero() {
 			return struct{}{}, nil
 		}
 		my.joined = true
-		grant, err := p.calls.media.Grant(c.id, me.Device, me.Name)
+		grant, err := p.calls.media.Grant(c.id, c.participant(my), me.Name)
 		return map[string]string{"grant": grant}, err
 	})
 }
@@ -258,19 +561,17 @@ func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	p.calls.mu.Lock()
+	p.lock()
 	c, my, err := p.calls.find(r.PathValue("call"), me)
-	if err == nil && !body.know(my) {
+	has := err == nil && my.page == body.Page && my.attempt == body.Attempt // and asks once more
+	if err == nil && (!body.know(my) || !has && my.spent(body.Page, body.Attempt)) {
 		err = errNoCall
 	}
 	var result any
 	if err == nil {
 		result, err = act(c, my, body)
 	}
-	p.calls.mu.Unlock()
-	if err == nil {
-		p.tell(c)
-	}
+	p.unlock()
 	answer(w, result, err)
 }
 
@@ -278,7 +579,10 @@ func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
 // screen that this person saw last, or that nobody showed one yet: if another one began meanwhile, that one wins. To is the
 // new one, and nothing if this page stops the screen From.
 func (p people) showScreen(w http.ResponseWriter, r *http.Request, me store.Session) {
-	var body struct{ Page, From, To string }
+	var body struct {
+		Page, From, To string
+		Attempt        int
+	}
 	if !read(w, r, &body) {
 		return
 	}
@@ -286,9 +590,9 @@ func (p people) showScreen(w http.ResponseWriter, r *http.Request, me store.Sess
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	p.calls.mu.Lock()
+	p.lock()
 	c, my, err := p.calls.find(r.PathValue("call"), me)
-	if err == nil && (c.answered.IsZero() || my.page != body.Page) {
+	if err == nil && (c.answered.IsZero() || my.state != in || my.page != body.Page || body.Attempt != my.attempt) {
 		err = errNoCall
 	}
 	switch {
@@ -303,16 +607,16 @@ func (p people) showScreen(w http.ResponseWriter, r *http.Request, me store.Sess
 	default:
 		err = errOtherTurn
 	}
-	p.calls.mu.Unlock()
 	if err == nil {
-		p.tell(c)
+		p.calls.changed(c, "")
 	}
+	p.unlock()
 	answer(w, struct{}{}, err)
 }
 
-// endCall cancels, declines or hangs up, whatever the moment makes of it. A call that is over stays over, and one that
-// another window took meanwhile goes on. If a window failed, nobody asked for the end, so the call goes on as well while
-// the one that held it before is open.
+// endCall cancels, declines or hangs up, whatever the moment makes of it. A call that is over stays over, one that another
+// window took meanwhile goes on, and so does that of a group while others are in it. If a window failed, nobody asked for the
+// end, so the person stays in it as well while the window that held it before is open.
 func (p people) endCall(w http.ResponseWriter, r *http.Request, me store.Session) {
 	var body struct {
 		windows
@@ -321,68 +625,48 @@ func (p people) endCall(w http.ResponseWriter, r *http.Request, me store.Session
 	if !read(w, r, &body) {
 		return
 	}
-	p.calls.mu.Lock()
-	c, my, err := p.calls.find(r.PathValue("call"), me)
-	if err == nil && !body.know(my) && !(body.Failed && my.page != body.Page && !p.hub.shows(my.page)) {
-		err = errNoCall
+	if !randomID.MatchString(body.Page) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
 	}
-	if err == nil {
-		p.calls.remove(c, body.Failed)
+	id := r.PathValue("call")
+	p.lock()
+	// The request to come in with this attempt can still be on its way.
+	for _, c := range p.calls.rooms {
+		if my := c.side(me.ID); c.id == id && my != nil {
+			my.tries(body.Page, body.Attempt)
+		}
 	}
-	p.calls.mu.Unlock()
-	if err == nil {
-		p.record(c, c.outcome(me))
+	c, my, err := p.calls.find(id, me)
+	if err == nil && body.know(my) && !(body.Failed && my.page != body.Page && p.hub.shows(my.page)) {
+		outcome := c.outcome(me)
+		p.calls.release(c, my, body.Failed)
+		p.calls.settle(c, outcome, body.Failed)
 	}
+	p.unlock()
 	answer(w, struct{}{}, nil)
 }
 
-// watch ends a call that nobody answers, or that a side left without a word.
+// watch lets the time count while nobody does anything, until the call is over.
 func (p people) watch(c *call) {
 	for range time.Tick(p.pace.check) {
-		p.calls.mu.Lock()
-		if p.calls.active[c.caller.account] != c {
-			p.calls.mu.Unlock()
-			return
-		}
-		outcome := ""
-		if c.answered.IsZero() && time.Since(c.began) > p.pace.ring {
-			outcome = "missed"
-		}
-		for _, side := range []*side{&c.caller, &c.callee} {
-			if p.hub.shows(side.page) {
-				side.there = time.Now()
-			} else if !c.answered.IsZero() && time.Since(side.there) > p.pace.miss {
-				outcome = "ended"
-			}
-			// Perhaps nobody answers the browser's question about the microphone.
-			if !c.answered.IsZero() && !side.joined && time.Since(c.answered) > p.pace.miss {
-				outcome = "ended"
-			}
-		}
-		if outcome != "" {
-			p.calls.remove(c, true)
-		}
-		p.calls.mu.Unlock()
-		if outcome != "" {
-			p.record(c, outcome)
+		p.lock()
+		runs := p.calls.rooms[c.room] == c
+		p.unlock()
+		if !runs {
 			return
 		}
 	}
 }
 
-// record writes the line of a call into the conversation, in the name of the caller. The call was removed before, so
-// nobody else touches it.
+// record writes the line of a call into the conversation, in the name of whoever began it. The call is over, so nobody else
+// touches it.
 func (p people) record(c *call, outcome string) {
 	seconds := 0
 	if !c.answered.IsZero() {
 		seconds = int(time.Since(c.answered).Seconds())
 	}
-	if err := p.store.Record(c.room, c.caller.device, c.id, outcome, seconds); err != nil {
+	if err := p.store.Record(c.room, c.caller, c.id, outcome, seconds); err != nil {
 		log.Printf("call: %v", err)
 	}
-	p.tell(c)
-}
-
-func (p people) tell(c *call) {
-	p.hub.tell(func(account string) bool { return account == c.caller.account || account == c.callee.account })
 }

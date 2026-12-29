@@ -58,7 +58,7 @@ func (s *Store) Contacts(account string) ([]Contact, error) {
 				(SELECT committed_at FROM events WHERE room_id = r.id ORDER BY seq DESC LIMIT 1) AS latest,
 				(SELECT COUNT(*) FROM events e JOIN devices d ON d.id = e.sender_device_id
 					WHERE e.room_id = r.id AND e.seq > m.seen_seq AND d.account_id != ?1
-						AND (e.call IS NULL OR e.call NOT IN ('ended', 'declined'))) AS unread
+						AND (e.call IS NULL OR r.pair IS NOT NULL AND e.call NOT IN ('ended', 'declined'))) AS unread
 			FROM members m JOIN rooms r ON r.id = m.room_id WHERE m.account_id = ?1)
 		SELECT a.id, a.name, COALESCE(r.id, ''), COALESCE(r.unread, 0), 'null', r.latest AS latest, a.created_at AS since
 		FROM accounts a LEFT JOIN mine r ON r.pair = min(a.id, ?1) || ' ' || max(a.id, ?1)
@@ -162,6 +162,19 @@ func (s *Store) Group(room, creator, name string, others []string) (members []st
 	return members, err
 }
 
+// Members returns the accounts of a group for somebody in it.
+func (s *Store) Members(room, account string) (members []string, err error) {
+	var all string
+	err = s.db.QueryRow(`SELECT (SELECT group_concat(a.id, ' ' ORDER BY a.created_at, a.id) FROM members m JOIN accounts a ON a.id = m.account_id
+		WHERE m.room_id = r.id) FROM rooms r WHERE r.id = ? AND r.pair IS NULL`, room).Scan(&all)
+	if members = strings.Fields(all); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	} else if !slices.Contains(members, account) {
+		return nil, ErrNoRoom
+	}
+	return members, nil
+}
+
 // Send appends a message to a conversation. When it returns without an error, the message is on the disk. The same
 // message again returns the first event and appends nothing. concerns are the accounts for which there is news now.
 func (s *Store) Send(room string, from Session, m Message) (e Event, concerns []string, err error) {
@@ -199,7 +212,7 @@ func (s *Store) Send(room string, from Session, m Message) (e Event, concerns []
 }
 
 // Record appends what became of a call. Nobody has to be told of one that ended or that they declined themselves, so
-// these two do not count as unread.
+// these two do not count as unread. In a group none does: the line does not say who was in the call.
 func (s *Store) Record(room string, caller Session, id, call string, seconds int) error {
 	return s.write(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO events (room_id, seq, sender_device_id, message_id, version, payload, committed_at, call, seconds)
