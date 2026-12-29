@@ -192,7 +192,7 @@ func TestARestoredHousehold(t *testing.T) {
 	}
 	unused := []string{invited(t, s, ""), invited(t, s, anna.ID)}
 	keys, _ := s.PushKeys(func() (PushKeys, error) { return PushKeys{"public", "private"}, nil })
-	if err := s.Subscribe(Push{anna.Device, "https://push-address", "push-key", "push-secret", "en"}); err != nil {
+	if _, err := s.Subscribe(Push{anna.Device, "https://push-address", "push-key", "push-secret", "en"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec("ANALYZE"); err != nil { // the operator may do that

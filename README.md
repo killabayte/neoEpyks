@@ -170,9 +170,9 @@ The reader can enlarge the document with the buttons, with two fingers or with C
 
 ### Calls while the page is closed
 
-**Turn on call alerts**, above the contacts, lets this browser show a notification when somebody calls and the page is closed. Every person decides this in each of their browsers.
+**Turn on call alerts**, above the contacts, lets this browser show a notification when somebody calls and the page is closed. Every person decides this in each of their browsers. The first time it can take half a minute. neod knows the push services of Chrome, Edge and Firefox, and has been tried only with Chrome. In Safari, and so in every browser on an iPhone, the page says that it cannot show them.
 
-A press on the notification answers. If the browser may use the microphone already, that one press is enough. Otherwise the page opens and rings, and the green button answers. The notification also has a button that declines. To wipe it away declines nothing. When it stops ringing, a quiet notification takes its place: the call was missed, declined, or answered on another device.
+A press on the notification answers. If the browser may use the microphone already, that one press is enough. Otherwise the page opens and rings, and the green button answers. A browser can keep back the sound of a page that nobody has touched yet. Then the other person hears you, but you hear them only after a press on **Turn on sound**, or anywhere on the page. The notification also has a button that declines. To wipe it away declines nothing. When it stops ringing, a quiet notification takes its place: the call was missed, declined, or answered on another device. If the phone has no network at that moment and stays without it for more than two minutes, the ringing notification stays until the page is opened. A press on it then only opens the page.
 
 On Windows leave the browser open. The page can be closed. A phone decides by itself how loud a notification is, and saving power or Do Not Disturb can delay or hide it. Nobody has measured yet how well this works on a locked phone ([issue 14](https://github.com/killabayte/neoEpyks/issues/14), [how to measure it](docs/CALL_ALERTS.md)).
 

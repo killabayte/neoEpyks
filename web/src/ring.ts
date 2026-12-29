@@ -1,10 +1,13 @@
 /**
  * Rings until the returned function is called, but not longer than a call does. seconds: what is left of that. A browser stays
- * silent on a page that nobody has touched since it was opened.
+ * silent on a page that nobody has touched since it was opened. heard: it does not.
  */
-export function ring(kind: "incoming" | "outgoing", seconds = 30): () => void {
+export function ring(kind: "incoming" | "outgoing", seconds = 30, heard = () => {}): () => void {
   const context = new AudioContext();
-  const note = (at: number, frequency: number, length: number, volume: number) => {
+  context.resume().then(heard, () => {}); // on a silent page it waits here
+  const note = (at: number, frequency: number, longest: number, volume: number) => {
+    const length = Math.min(longest, seconds - at);
+    if (length <= 0) return;
     const tone = context.createOscillator();
     const loudness = context.createGain();
     tone.type = kind === "incoming" ? "triangle" : "sine";

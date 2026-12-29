@@ -26,36 +26,51 @@ const texts = {
   },
 };
 
-/** The last step of each call. The next one waits for it, so what is shown at the end is what came last. */
+/** What is under way for each call. The next step waits for the last one, so what is shown at the end is what came last. */
 const steps = new Map();
-/** Calls that are over. Only a help: the server says it too. */
+/** The calls among them that are over. Only a help: the server says it too. */
 const over = new Set();
+const end = (call) => steps.has(call) && over.add(call);
+
+function inOrder(call, act) {
+  const step = (steps.get(call) ?? Promise.resolve()).then(act);
+  const last = step.catch(console.error).then(() => {
+    if (steps.get(call) !== last) return;
+    steps.delete(call);
+    over.delete(call);
+  });
+  steps.set(call, last);
+  return step;
+}
 
 self.addEventListener("install", () => self.skipWaiting());
 
 self.addEventListener("push", (event) => {
   const word = event.data.json();
-  if (word.kind !== "ring") over.add(word.call);
-  const step = (steps.get(word.call) ?? Promise.resolve()).then(() => (word.kind === "ring" ? ring(word) : stop(word)));
-  steps.set(word.call, step.catch(() => {}));
-  event.waitUntil(step);
+  if (word.kind !== "ring") end(word.call);
+  event.waitUntil(inOrder(word.call, () => (word.kind === "ring" ? ring(word) : stop(word))));
 });
 
-/** The message can be late, so the server says whether it still rings, and who calls. */
+// The person has answered or declined on a page of this browser, and the server tells only the others.
+self.addEventListener("message", ({ data }) => end(data));
+
 async function ring({ call, device, language }) {
-  const [answer, enough] = await Promise.all([
-    fetch(`/api/calls/${call}/ring`, { headers: { device }, signal: AbortSignal.timeout(10_000) }).catch(() => undefined),
-    known({ call, device }),
-  ]);
-  if (enough) return;
+  if (await known({ call, device })) return;
+  // The message can be late, so the server says whether it still rings, and who calls.
+  const asked = Date.now();
+  const now = await fetch(`/api/calls/${call}/ring`, { headers: { device }, signal: AbortSignal.timeout(10_000) })
+    .then((answer) => (answer.ok ? answer.json() : undefined)).catch(() => {});
   const t = texts[language];
-  if (!answer?.ok || over.has(call)) {
+  const shown = await registration.getNotifications();
+  if (!now) {
     // It is over, or nobody knows. The word that says why can have come before this one.
-    if ((await registration.getNotifications({ tag: tagOf(call) })).length === 0) await show("neoEpyks", { call, device }, language, { body: t.look, silent: true });
+    if (!shown.some(({ tag }) => tag === tagOf(call))) await show("neoEpyks", { call, device }, language, { body: t.look, silent: true });
     return;
   }
-  const { caller, group, name, left } = await answer.json();
-  await show(t.calls(caller), { call, device, until: Date.now() + left }, language, {
+  // The word that an earlier call is over can have got lost.
+  for (const notification of shown) if (notification.data.until < asked) notification.close();
+  const { caller, group, name, left } = now;
+  await show(t.calls(caller), { call, device, until: asked + left }, language, {
     body: group ? `${name ?? t.group} · ${t.press}` : t.press,
     vibrate: [400, 200, 400, 200, 600],
     actions: [{ action: "answer", title: t.answer }, { action: "decline", title: t.decline }],
@@ -69,46 +84,71 @@ async function stop({ kind, call, device, language }) {
 
 const tagOf = (call) => `call-${call}`;
 
-/** until: as long as it rings, and only then a press answers. */
-const show = (title, data, lang, options) => registration.showNotification(title, { tag: tagOf(data.call), icon: "/icon-192.png", lang, data, ...options });
+/**
+ * Only the person who turned the notifications on learns something about a call. A page can take that back at any moment, and then
+ * removes what is shown, so the two take turns. until: as long as it rings, and only then a press answers.
+ */
+const show = (title, data, lang, options) => navigator.locks.request("notifications", async () => {
+  const mine = await (await caches.match("/choice"))?.text() === data.device;
+  if (data.until && over.has(data.call)) return; // what became of it comes next, or the person knows
+  await registration.showNotification(mine ? title : "neoEpyks", {
+    tag: tagOf(data.call), icon: "/icon-192.png", lang, data, ...(mine ? options : { body: texts[lang].look, silent: true }),
+  });
+});
 
 /** The windows of neoEpyks, the one that was used last comes first. */
 const pages = async () => (await clients.matchAll({ type: "window", includeUncontrolled: true })).filter(({ url }) => new URL(url).pathname === "/");
+const visible = ({ visibilityState }) => visibilityState === "visible";
 
-/** Whether a page that the person sees tells them enough about a call. Not every page answers. */
+/** Not every page answers: it can hang, or be older than this program. */
+const ask = (page, word, patience) => new Promise((resolve) => {
+  const { port1, port2 } = new MessageChannel();
+  const settle = (answer) => {
+    clearTimeout(timer);
+    port1.close();
+    resolve(answer);
+  };
+  const timer = setTimeout(settle, patience, false);
+  port1.onmessage = ({ data }) => settle(data);
+  page.postMessage(word, [port2]);
+});
+
+/** Whether a page that the person sees tells them enough about a call. */
 async function known(call) {
-  const visible = (await pages()).filter(({ visibilityState }) => visibilityState === "visible");
-  if (visible.length === 0) return false;
-  return new Promise((resolve) => {
-    let open = visible.length;
-    for (const page of visible) {
-      const { port1, port2 } = new MessageChannel();
-      port1.onmessage = ({ data }) => (data || --open === 0) && resolve(data);
-      page.postMessage(call, [port2]);
-    }
-    setTimeout(resolve, 2000, false);
-  });
+  const answers = (await pages()).filter(visible).map(async (page) => await ask(page, { kind: "check", ...call }, 2000) || Promise.reject());
+  return Promise.any(answers).then(() => true, () => false);
 }
 
 // To wipe a notification away declines nothing.
 self.addEventListener("notificationclick", (event) => {
   const { action, notification } = event;
-  notification.close();
-  event.waitUntil(action === "decline" ? decline(notification.data) : open(notification.data));
+  if (action === "decline") {
+    notification.close();
+    event.waitUntil(decline(notification.data));
+  } else {
+    // If no page comes, the person can press again.
+    event.waitUntil(open(notification.data).then(() => notification.close()));
+  }
 });
 
 /** The page decides whether the call can still be answered. Nothing about it stands in the address: a link must never open a microphone. */
 async function open({ call, device, until }) {
-  const [last] = await pages();
-  const page = await (last ? last.focus() : clients.openWindow("/"));
-  if (until) page?.postMessage({ call, device });
+  let last;
+  for (const page of await pages()) {
+    // One that is out of sight can be asleep, and focus() wakes it. The browser allows only one try, so it is no use to ask later.
+    if (visible(page) && !await ask(page, { kind: "here" }, 500)) continue;
+    last = page;
+    break;
+  }
+  const page = await (last ? last.focus().catch(() => clients.openWindow("/")) : clients.openWindow("/"));
+  if (Date.now() < until) page?.postMessage({ kind: "answer", call, device, until });
 }
 
 /** For the server this is a window of its own, which cannot end a call that another window has. */
 async function decline({ call, device, until }) {
   const body = JSON.stringify({ page: crypto.randomUUID().replaceAll("-", ""), attempt: 1 });
-  const done = () => fetch(`/api/calls/${call}/end`, { method: "POST", headers: { device }, body, signal: AbortSignal.timeout(10_000) })
-    .then(({ status }) => status < 500, () => false);
+  const done = (left) => fetch(`/api/calls/${call}/end`, { method: "POST", headers: { device }, body, signal: AbortSignal.timeout(Math.min(10_000, left)) })
+    .then(({ status }) => status < 500 && ![408, 425, 429].includes(status), () => false);
   // Until the server knows it, the other person waits.
-  while (!await done() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 1000));
+  for (let left; (left = until - Date.now()) > 0 && !await done(left);) await new Promise((resolve) => setTimeout(resolve, 1000));
 }

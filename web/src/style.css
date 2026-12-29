@@ -324,6 +324,7 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 /* Whether calls reach a closed page */
 .call-alerts { margin: 1rem 18px .35rem; color: #48606d; }
 .call-alerts p + p { margin-top: .55rem; }
+.call-alerts [role="alert"] { margin-top: 8px; color: #9b4600; font-weight: 600; line-height: 1.35; }
 .call-alerts button {
   width: 100%;
   margin-top: .7rem;
@@ -790,12 +791,9 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .gallery .film { width: min(96cqw, (100cqh - 26px) * var(--ratio)); }
 }
 [aria-current="true"] .film { outline: 3px solid #00aff0; outline-offset: 2px; }
+.alerts { grid-area: alert; display: flex; flex: none; flex-direction: column; align-items: center; }
 /* Nobody has touched the page yet, so the browser plays nothing. */
 .unsilence {
-  grid-area: alert;
-  flex: none;
-  align-self: center;
-  justify-self: center;
   min-height: 56px;
   margin: .5rem 1rem;
   background: white;
@@ -803,7 +801,7 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   font-size: 1.15rem;
   font-weight: 600;
 }
-.camera-error { grid-area: alert; padding: 3px 4px; font-size: .9rem; line-height: 1.3; white-space: nowrap; }
+.camera-error { padding: 3px 4px; font-size: .9rem; line-height: 1.3; white-space: nowrap; }
 
 /* Shared screen. The frame owns the entire middle row, even when enlarged. */
 .viewer {
@@ -948,6 +946,14 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
       "roster document info info" minmax(0, 1fr)
       "roster document actions actions" auto / 56px minmax(0, 1fr) 52px 52px;
   }
+  .viewer:has(.unsilence) {
+    grid-template:
+      "roster alert whole full" minmax(48px, auto)
+      "roster document smaller larger" 48px
+      "roster document info info" minmax(0, 1fr)
+      "roster document actions actions" auto / 56px minmax(0, 1fr) 52px 52px;
+  }
+  .viewer .unsilence { min-height: 48px; margin: 0 8px; padding: 0 12px; font-size: 1rem; }
   .viewer .full, .tools button { position: static; place-self: center; }
   .viewer .full { grid-area: full; }
   .viewer .tools { display: contents; }

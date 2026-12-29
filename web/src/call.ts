@@ -319,6 +319,7 @@ export class Call {
 
   leave(): void {
     this.#over = true;
+    removeEventListener("click", this.#startSound);
     this.#microphone?.stop();
     this.#showing?.capture?.stop();
     this.#showing = undefined;
@@ -330,6 +331,12 @@ export class Call {
     this.#room = undefined;
     void room?.disconnect();
   }
+
+  /** With a press anywhere on the page the browser plays the others. If that fails, the next press tries again. */
+  #startSound = (): void => {
+    this.#room?.startAudio().catch(() => {});
+    this.#showLive(); // LiveKit has also made those audible whom nobody shall hear
+  };
 
   #listen(room: Room): void {
     const update = () => this.#showLive();
@@ -350,9 +357,10 @@ export class Call {
       if (source !== Track.Source.Camera || !track || track.mediaStreamTrack === this.#camera?.track) return;
       room.localParticipant.unpublishTrack(track).catch(() => {});
     });
-    // Whoever came through a notification has not touched the page yet. The first press anywhere gives them the sound.
+    // Whoever came through a notification has not touched the page yet.
     room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
-      if (!room.canPlaybackAudio) addEventListener("click", () => void room.startAudio().catch(() => {}), { once: true });
+      if (!room.canPlaybackAudio && this.#room === room) addEventListener("click", this.#startSound);
+      else removeEventListener("click", this.#startSound);
       update();
     });
     // It does not say if it could not do that. Nobody shall believe that the others see them.

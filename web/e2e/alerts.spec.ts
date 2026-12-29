@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type BrowserContextOptions, type CDPSession, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContextOptions, type CDPSession, type Page, type Worker } from "@playwright/test";
 import { aliceAndBob, button, contact, enter, everybodyLeaves, heard, household, invite, line, look, messages, microphones, neod, three, voices } from "./people";
 import { args, db, site } from "../playwright.config";
 
@@ -22,6 +22,7 @@ const both: BrowserContextOptions = { permissions: ["microphone", "notifications
  * real. A subscription survives a reload.
  */
 const subscribes = (page: Page) => page.context().addInitScript(() => {
+  const bytes = (key: string) => Uint8Array.from(atob(key.replaceAll("-", "+").replaceAll("_", "/")), (letter) => letter.charCodeAt(0)).buffer;
   const current = (): PushSubscription | null => {
     const { endpoint, key } = JSON.parse(localStorage.getItem("subscription") ?? "{}");
     if (!endpoint) return null;
@@ -30,16 +31,16 @@ const subscribes = (page: Page) => page.context().addInitScript(() => {
       auth: "BTBZMqHH6r4Tts7J_aSIgg",
     };
     return {
-      endpoint, options: { applicationServerKey: key }, toJSON: () => ({ endpoint, keys, expirationTime: null }),
+      endpoint, options: { applicationServerKey: bytes(key) }, toJSON: () => ({ endpoint, keys, expirationTime: null }),
       unsubscribe: async () => (localStorage.removeItem("subscription"), true),
     } as unknown as PushSubscription;
   };
   PushManager.prototype.getSubscription = async () => current();
   PushManager.prototype.subscribe = async (options) => {
     const key = options!.applicationServerKey as string;
-    const old = current();
-    if (old && old.options.applicationServerKey as unknown !== key) throw new DOMException("another key", "InvalidStateError");
-    if (!old) {
+    if (localStorage.getItem("down")) throw new DOMException("no push service", "AbortError");
+    if (current()) throw new DOMException("there is one", "InvalidStateError"); // the page looks first
+    {
       const endpoint = `https://${localStorage.getItem("service") ?? "fcm.googleapis.com"}/fcm/send/${crypto.randomUUID()}`;
       localStorage.setItem("subscription", JSON.stringify({ endpoint, key }));
     }
@@ -79,41 +80,121 @@ async function alerts(page: Page) {
       return all.map(({ title, body, silent, actions }: any) => ({ title, body, silent, actions: actions.length }));
     }),
     send,
-    /** Sends a word and waits until the worker has done with it. */
+    /** Sends a word and waits until the worker has done with it. If the worker fails at it, so does the test. */
     async deliver(word: Word) {
-      const step = "steps.get(call)";
-      if (worker === "running") await (await running()).evaluate(`(async (call) => void (self.before = ${step}))("${word.call}")`);
+      await session.send("ServiceWorker.startWorker", { scopeURL: `${site}/` });
+      const worker = await running();
+      await worker.evaluate(`{
+        self.original ??= inOrder;
+        self.step = undefined;
+        inOrder = (...what) => (self.step = original(...what));
+      }`);
       await send(word);
-      await (await running()).evaluate(`(async (call) => {
-        while (!${step} || ${step} === self.before) await new Promise((resolve) => setTimeout(resolve, 10));
-        await ${step};
-      })("${word.call}")`);
+      await worker.evaluate(`(async () => {
+        while (!self.step) await new Promise((resolve) => setTimeout(resolve, 5));
+        await self.step;
+      })()`);
     },
     /** The browser ends the worker whenever it likes. */
     kill: async () => {
       await session.send("ServiceWorker.stopAllWorkers");
       await expect.poll(() => worker).toBe("stopped");
     },
-    /** Presses the notification or one of its buttons. Chrome lets only a real press open or show a window, so the test does that part. */
-    async press(action = "") {
-      await (await running()).evaluate(async (action) => {
+    /**
+     * Presses the notification or one of its buttons. Chrome lets only a real press open or show a window, so the test does that
+     * part. gone: the window that shall come to the front has just been closed.
+     */
+    async press(action = "", gone = false) {
+      await (await running()).evaluate(async ([action, gone]) => {
         const worker = self as any;
-        const here = async () => (await worker.clients.matchAll({ type: "window", includeUncontrolled: true }))
-          .find(({ url }: { url: string }) => new URL(url).pathname === "/");
+        const all = async (): Promise<any[]> => (await worker.clients.matchAll({ type: "window", includeUncontrolled: true }))
+          .filter(({ url }: { url: string }) => new URL(url).pathname === "/");
+        const before = (await all()).map(({ id }) => id);
+        worker.opened = undefined;
         worker.clients.openWindow = async (url: string) => {
           worker.opened = url;
-          for (let page; ; await new Promise((resolve) => setTimeout(resolve, 5))) if ((page = await here())) return page;
+          for (;; await new Promise((resolve) => setTimeout(resolve, 5))) {
+            const page = (await all()).find(({ id }) => !before.includes(id));
+            if (page) return page;
+          }
         };
-        worker.WindowClient.prototype.focus = async function () { return this; };
-        const all: Notification[] = await worker.registration.getNotifications();
-        const notification = all.find(({ data }) => data.until) ?? all[0];
+        worker.WindowClient.prototype.focus = async function () {
+          if (gone) throw new TypeError("no such window");
+          return this;
+        };
+        const shown: Notification[] = await worker.registration.getNotifications();
+        const notification = shown.find(({ data }) => data.until) ?? shown[0];
         worker.dispatchEvent(new worker.NotificationEvent("notificationclick", { notification, action }));
-      }, action);
+      }, [action, gone] as const);
     },
     /** Which address the last press opened. */
     opened: async () => (await running()).evaluate(() => (self as any).opened),
   };
 }
+
+/** What this browser keeps: whose notifications are on, and where the push service reaches it. */
+const kept = (page: Page) => page.evaluate(async () => [await (await caches.match("/choice"))?.text() ?? null, localStorage.getItem("subscription")]);
+
+/** From now on the microphone of the page opens only when the test says so. */
+const slowMicrophone = async (page: Page) => {
+  await page.addInitScript(() => {
+    if (!navigator.mediaDevices) return; // an empty page
+    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (options) => {
+      const stream = await open(options);
+      await new Promise((resolve) => ((window as any).goOn = resolve));
+      return stream;
+    };
+  });
+  return {
+    opening: () => expect.poll(() => page.evaluate(() => typeof (window as any).goOn)).toBe("function"),
+    goOn: () => page.evaluate(() => (window as any).goOn()),
+  };
+};
+
+/** What the page asks the server from now on, apart from its home. */
+const requests = (page: Page, path: string) => {
+  const all: string[] = [];
+  page.on("request", (request) => request.url().endsWith(path) && all.push(`${request.method()} ${request.postDataJSON()?.language ?? ""}`.trim()));
+  return all;
+};
+
+/** The browser keeps the page silent until somebody touches it. */
+const silent = (page: Page) => page.addInitScript(() => {
+  let touched = false;
+  addEventListener("click", () => (touched = true), true);
+  Object.defineProperty(navigator, "userActivation", { value: { get hasBeenActive() { return touched; } } });
+  const resume = AudioContext.prototype.resume;
+  AudioContext.prototype.resume = function () {
+    return touched ? resume.call(this) : new Promise(() => {});
+  };
+});
+
+/** The answer of the server about a call takes a while, as a whole or only its text. Notes what the worker shows. */
+const slowly = async (worker: Worker, part: "fetch" | "json") => worker.evaluate((part) => {
+  const worker = self as any;
+  const ask = worker.ask0 ??= fetch;
+  const show = worker.show0 ??= worker.registration.showNotification.bind(worker.registration);
+  worker.rang = [];
+  worker.goOn = undefined;
+  worker.registration.showNotification = (title: string, options: NotificationOptions) => {
+    worker.rang.push([title, options.silent]);
+    return show(title, options);
+  };
+  const wait = () => new Promise((resolve) => (worker.goOn = resolve));
+  worker.fetch = async (...request: Parameters<typeof fetch>) => {
+    const answer = await ask(...request);
+    if (part === "fetch") await wait();
+    const now = await answer.json();
+    answer.json = async () => {
+      if (part === "json") await wait();
+      return now;
+    };
+    return answer;
+  };
+}, part);
+const waits = (worker: Worker) => expect.poll(() => worker.evaluate(() => typeof (self as any).goOn)).toBe("function");
+const goesOn = (worker: Worker) => worker.evaluate(() => (self as any).goOn());
 
 const home = (page: Page): Promise<any> => page.evaluate(() => fetch("/api/home").then((response) => response.json()));
 
@@ -157,9 +238,8 @@ test("one press on the notification answers while the page is closed", async ({ 
   const context = bob.context();
   await bob.close();
   await screen.kill();
-  const ring = await rings(alice, device);
-  await screen.deliver(ring);
-  expect(await screen.shown()).toEqual(calling(names[0]));
+  await screen.send(await rings(alice, device)); // and that starts the worker
+  await expect.poll(screen.shown).toEqual(calling(names[0]));
   await screen.press();
   await expect.poll(screen.opened).toBe("/");
   const opened = await context.newPage();
@@ -168,7 +248,7 @@ test("one press on the notification answers while the page is closed", async ({ 
   await expect.poll(() => heard(alice)).toBeGreaterThan(0.0001);
   await expect.poll(() => heard(opened)).toBeGreaterThan(0.0001);
   expect(await microphones(opened)).toEqual(["live"]);
-  expect(await screen.shown()).toEqual([]);
+  await expect.poll(screen.shown).toEqual([]);
   // The press is used up. Whoever comes back later only sees where they were.
   await button(opened, "Hang up").click();
   await expect(messages(opened).last()).toHaveText(/^Call · /);
@@ -206,12 +286,17 @@ test("a page in front rings itself, unless the browser keeps it silent", async (
   await screen.deliver({ ...ring, kind: "missed" });
   expect(await screen.shown()).toEqual([]);
 
+  // The question of the worker can be the first that the page hears of a call.
+  const { mute } = await line(bob);
+  await bob.getByRole("heading", { name: "Contacts" }).click();
+  mute();
+  await screen.deliver(await rings(alice, device));
+  expect(await screen.shown()).toEqual([]);
+  await expect(button(bob, "Answer")).toBeVisible();
+  await button(alice, "Hang up").click();
+
   // Whoever has not touched the page since it was loaded would only see the call.
-  await bob.addInitScript(() => {
-    let touched = false;
-    addEventListener("click", () => (touched = true), true);
-    Object.defineProperty(navigator, "userActivation", { value: { get hasBeenActive() { return touched; } } });
-  });
+  await silent(bob);
   await bob.reload();
   await expect(status(bob)).toHaveText("Call alerts are on.");
   const next = await rings(alice, device);
@@ -252,31 +337,34 @@ test("what became of the call replaces the ringing without a sound", async ({ br
 test("a call that ends while the worker asks about it does not ring afterwards", async ({ browser }) => {
   const { alice, bob, device, screen } = await ready(browser);
   await bob.goto("about:blank");
+  const worker = await screen.running();
+  const rang = () => worker.evaluate(() => (self as any).rang);
+  for (const part of ["fetch", "json"] as const) {
+    const ring = await rings(alice, device);
+    await slowly(worker, part);
+    await screen.send(ring);
+    await waits(worker);
+    await button(alice, "Hang up").click();
+    await screen.send({ ...ring, kind: "missed" });
+    await expect.poll(() => worker.evaluate(`over.has("${ring.call}")`)).toBe(true);
+    await goesOn(worker);
+    await expect.poll(rang).toEqual([["Missed call", true]]);
+    await expect.poll(() => worker.evaluate("[steps.size, over.size]")).toEqual([0, 0]); // nothing is left to remember
+  }
+
+  // Whoever answers on the page needs no notification either, and the server tells only their other devices.
+  await silent(bob);
+  await bob.goto(site);
+  await expect(status(bob)).toHaveText("Call alerts are on.");
   const ring = await rings(alice, device);
-  await (await screen.running()).evaluate(() => {
-    const ask = fetch;
-    const worker = self as any;
-    worker.rang = [];
-    const show = worker.registration.showNotification.bind(worker.registration);
-    worker.registration.showNotification = (title: string, options: NotificationOptions) => {
-      worker.rang.push([title, options.silent]);
-      return show(title, options);
-    };
-    // The server says that it rings, but this answer takes a while.
-    worker.fetch = async (...request: Parameters<typeof fetch>) => {
-      const answer = await ask(...request);
-      await new Promise((resolve) => (worker.goOn = resolve));
-      return answer;
-    };
-  });
+  await slowly(worker, "json");
   await screen.send(ring);
-  await expect.poll(async () => (await screen.running()).evaluate(() => typeof (self as any).goOn)).toBe("function");
-  await button(alice, "Hang up").click();
-  await screen.send({ ...ring, kind: "missed" });
-  await expect.poll(async () => (await screen.running()).evaluate(`over.has("${ring.call}")`)).toBe(true);
-  await (await screen.running()).evaluate(() => (self as any).goOn());
-  await expect.poll(screen.shown).toEqual(quiet("Missed call"));
-  expect(await (await screen.running()).evaluate(() => (self as any).rang)).toEqual([["neoEpyks", true], ["Missed call", true]]);
+  await waits(worker);
+  await button(bob, "Answer").click();
+  await talking(alice, bob);
+  await goesOn(worker);
+  await expect.poll(() => worker.evaluate("steps.size")).toBe(0);
+  expect(await rang()).toEqual([]);
 });
 
 test("a notification declines without opening the page, but never the call that somebody has", async ({ browser }) => {
@@ -284,13 +372,11 @@ test("a notification declines without opening the page, but never the call that 
   await bob.goto("about:blank");
   let ring = await rings(alice, device);
   await screen.deliver(ring);
-  // The network comes back only after a moment.
+  // The network comes back only after a moment, and then the server has too much to do.
   await (await screen.running()).evaluate(() => {
     const ask = fetch;
-    (self as any).fetch = (...request: Parameters<typeof fetch>) => {
-      (self as any).fetch = ask;
-      return Promise.reject(new TypeError(`no network for ${request[0]}`));
-    };
+    const answers = [Promise.reject(new TypeError("no network")), Promise.resolve(new Response(null, { status: 429 }))];
+    (self as any).fetch = (...request: Parameters<typeof fetch>) => answers.shift() ?? ask(...request);
   });
   await screen.press("decline");
   await expect(messages(alice).last()).toHaveText(/^Declined/);
@@ -373,52 +459,87 @@ test("whoever answers first has the call", async ({ browser }) => {
   const tablet = await another(browser, names[1]);
   await bob.goto("about:blank");
   await screen.deliver(await rings(alice, device));
-  // The microphone of the phone needs a while.
-  await bob.addInitScript(() => {
-    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia = async (options) => {
-      const stream = await open(options);
-      await new Promise((resolve) => ((window as any).goOn = resolve));
-      return stream;
-    };
-  });
+  const microphone = await slowMicrophone(bob);
   await screen.press();
   await bob.goto(site);
-  await expect.poll(() => bob.evaluate(() => typeof (window as any).goOn)).toBe("function");
+  await microphone.opening();
   await expect(button(bob, "Answer")).toBeVisible(); // nobody has the call yet
   await button(tablet, "Answer").click();
   await talking(alice, tablet);
-  await bob.evaluate(() => (window as any).goOn());
+  await microphone.goOn();
   await expect.poll(() => microphones(bob)).toEqual(["ended"]);
   await expect(button(bob, "Return to the call")).toHaveCount(0);
   await talking(alice, tablet);
 });
 
+test("a microphone that opens too late closes again", async ({ browser }) => {
+  const { alice, bob, device, screen } = await ready(browser);
+  const microphone = await slowMicrophone(bob);
+  await bob.goto("about:blank");
+  await screen.deliver(await rings(alice, device));
+  await screen.press();
+  await bob.goto(site);
+  await microphone.opening();
+  const answers = requests(bob, "/answer");
+  // The person looks at something else.
+  await hide(bob, true);
+  await microphone.goOn();
+  await expect.poll(() => microphones(bob)).toEqual(["ended"]);
+  await hide(bob, false);
+  await expect(button(bob, "Answer")).toBeVisible();
+
+  // Somebody else signs in, in another tab of this browser.
+  await bob.goto("about:blank");
+  await screen.deliver(await (async () => {
+    await button(alice, "Hang up").click();
+    return rings(alice, device);
+  })());
+  await screen.press();
+  await bob.goto(site);
+  await microphone.opening();
+  await bob.context().clearCookies();
+  const page = await bob.context().newPage();
+  await page.goto(invite());
+  await page.getByLabel("Your name").fill("Successor");
+  await button(page, "Accept the invitation").click();
+  await expect(page.locator(".profile")).toHaveText(/Successor$/);
+  await look(bob);
+  await expect(bob.locator(".profile")).toHaveText(/Successor$/);
+  await microphone.goOn();
+  await expect.poll(() => microphones(bob)).toEqual(["ended"]);
+  expect(answers).toEqual([]);
+  await expect(alice.getByText("Calling…")).toBeVisible();
+});
+
 test("somebody else in the same browser learns nothing and answers nothing", async ({ browser }) => {
   const { alice, bob, device, screen } = await ready(browser);
+  const unnamed = quiet("neoEpyks", "Open neoEpyks to check your calls.");
   const ring = await rings(alice, device);
-  await hide(bob, true);
-  await screen.deliver(ring);
-  // The browser gets another person while it rings.
   await bob.goto("about:blank");
-  await bob.context().clearCookies();
-  await screen.deliver({ ...ring, call: "SOMEOTHERCALL" });
-  expect(await screen.shown()).toContainEqual(quiet("neoEpyks", "Open neoEpyks to check your calls.")[0]);
+  await screen.deliver(ring);
+  // The server has just said who calls, when the browser gets another person.
+  const worker = await screen.running();
+  await slowly(worker, "json");
+  await screen.send(ring);
+  await waits(worker);
   await screen.press();
+  await bob.context().clearCookies();
   await bob.goto(invite());
   await bob.getByLabel("Your name").fill("Stranger");
   await button(bob, "Accept the invitation").click();
   await expect(status(bob)).toHaveText("Keep this page open for calls.");
   await expect.poll(screen.shown).toEqual([]);
-  expect(await microphones(bob)).toEqual([]);
-  expect(await bob.evaluate(() => [localStorage.getItem("alerts"), localStorage.getItem("subscription")])).toEqual([null, null]);
-  await expect(alice.getByText("Calling…")).toBeVisible();
-  // A last word for the first person can still come.
+  expect(await kept(bob)).toEqual([null, null]);
   await hide(bob, true);
+  await goesOn(worker);
+  await expect.poll(screen.shown).toEqual(unnamed);
+  // A last word for the first person can still come.
   await screen.deliver({ ...ring, kind: "missed" });
-  expect(await screen.shown()).toEqual(quiet("Missed call"));
+  expect(await screen.shown()).toEqual(unnamed);
   await hide(bob, false);
   await expect.poll(screen.shown).toEqual([]);
+  expect(await microphones(bob)).toEqual([]);
+  await expect(alice.getByText("Calling…")).toBeVisible();
 });
 
 test("an answer that gets lost on the way takes the call from nobody", async ({ browser }) => {
@@ -453,28 +574,115 @@ test("an answer that gets lost on the way takes the call from nobody", async ({ 
   await talking(alice, bob);
 });
 
+test("without a connection nobody waits with an open microphone", async ({ browser }) => {
+  const { alice, bob, device, screen } = await ready(browser);
+  await bob.goto("about:blank");
+  await screen.deliver(await rings(alice, device));
+  await bob.addInitScript(() => {
+    const wait = setTimeout;
+    window.setTimeout = ((act: () => void, time: number) => wait(act, time === 15_000 ? 1500 : time)) as typeof setTimeout;
+  });
+  await bob.route("**/answer", async (route) => {
+    await bob.route("**/api/**", (route) => route.abort());
+    await route.abort();
+  });
+  await screen.press();
+  await bob.goto(site);
+  await expect(bob.getByText("Connecting…")).toBeVisible();
+  await expect.poll(() => microphones(bob)).toEqual(["ended"]);
+  await expect(bob.getByText("Connecting…")).toHaveCount(0);
+  await expect(alice.getByText("Calling…")).toBeVisible(); // it rings on, here too as soon as the page knows
+  await bob.unrouteAll({ behavior: "ignoreErrors" });
+  await look(bob);
+  await expect(button(bob, "Answer")).toBeVisible();
+});
+
 test("a press without a connection is not kept for later", async ({ browser }) => {
   const { alice, bob, device, screen } = await ready(browser);
+  const { mute } = await line(bob);
+  mute(); // nobody but this test makes the page ask
+  await bob.evaluate(() => {
+    const page = window as any;
+    const ask = fetch;
+    page.visits = 0;
+    page.fetch = (path: string, options?: RequestInit) => {
+      if (path !== "/api/home") return ask(path, options);
+      page.visits++;
+      return page.offline ? Promise.reject(new TypeError("no network")) : ask(path, options);
+    };
+  });
+  const offline = (now: boolean) => bob.evaluate((now) => void ((window as any).offline = now), now);
+  /** The page asks for its home because of that, and is through with it: one visit begins only after the one before. */
+  const visits = async (act: () => Promise<unknown>) => {
+    const count = () => bob.evaluate(() => (window as any).visits);
+    const before = await count();
+    await act();
+    await expect.poll(count).toBeGreaterThan(before);
+    const during = await count();
+    await look(bob);
+    await expect.poll(count).toBeGreaterThan(during);
+  };
+  const answers = requests(bob, "/answer");
+  const ringsOn = async () => {
+    await visits(() => look(bob));
+    await expect(button(bob, "Answer")).toBeVisible();
+    expect(await microphones(bob)).toEqual([]);
+    expect(answers).toEqual([]);
+  };
+
+  // The connection is gone when the press arrives, and comes back before the person sees the page.
   await hide(bob, true);
   await screen.deliver(await rings(alice, device));
-  let asked = 0;
-  await bob.route("**/api/home", (route) => {
-    asked++;
-    return route.abort();
+  await offline(true);
+  await visits(() => screen.press());
+  await offline(false);
+  await visits(() => hide(bob, false));
+  await ringsOn();
+  await button(alice, "Hang up").click();
+
+  // Or it goes away in between.
+  await hide(bob, true);
+  await screen.deliver(await rings(alice, device));
+  await visits(() => screen.press());
+  await offline(true);
+  await visits(() => hide(bob, false));
+  await offline(false);
+  await ringsOn();
+  await button(alice, "Hang up").click();
+
+  // Or the person looks at the page, but goes away before it knows anything.
+  await hide(bob, true);
+  await screen.deliver(await rings(alice, device));
+  await visits(() => screen.press());
+  await bob.evaluate(() => {
+    for (const hidden of [false, true]) {
+      Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
   });
-  await bob.evaluate(() => navigator.serviceWorker.addEventListener("message", () => ((window as any).arrived = true)));
-  await screen.press();
-  await expect.poll(() => bob.evaluate(() => (window as any).arrived)).toBe(true); // but nobody sees the page yet
-  await expect.poll(() => asked).toBeGreaterThan(0);
-  await bob.waitForTimeout(300);
-  asked = 0;
-  await hide(bob, false);
-  await expect.poll(() => asked).toBeGreaterThan(0);
-  await bob.unroute("**/api/home");
-  await look(bob);
-  await bob.waitForTimeout(500);
+  await visits(() => hide(bob, false));
+  await ringsOn();
+});
+
+test("a page that does not ring leaves that to the notification", async ({ browser }) => {
+  const { alice, bob, device, names, screen } = await ready(browser);
+  // Bob is about to call somebody, and the browser still opens the microphone.
+  const microphone = await slowMicrophone(bob);
+  await bob.reload();
+  await contact(bob, names[0]).click();
+  await button(bob, "Call").click();
+  await microphone.opening();
+  await screen.deliver(await rings(alice, device));
+  expect(await screen.shown()).toEqual(calling(names[0]));
+  await button(alice, "Hang up").click();
+
+  // The browser lets the page make no sound, whatever it says about the person.
+  await bob.addInitScript(() => (AudioContext.prototype.resume = () => new Promise(() => {})));
+  await bob.reload();
+  await bob.getByRole("heading", { name: "Contacts" }).click();
+  await screen.deliver(await rings(alice, device));
   await expect(button(bob, "Answer")).toBeVisible();
-  expect(await microphones(bob)).toEqual([]);
+  expect(await screen.shown()).toEqual(expect.arrayContaining(calling(names[0])));
 });
 
 test("a notification says who calls which group, in the language of the person", async ({ browser }) => {
@@ -524,11 +732,15 @@ test("the browser plays the others after the first press", async ({ browser }) =
   const { alice, bob, device, screen } = await ready(browser);
   await bob.goto("about:blank");
   await bob.addInitScript(() => {
-    let touched = false;
-    addEventListener("click", ({ isTrusted }) => (touched ||= isTrusted), true);
+    let touched = 0;
+    addEventListener("click", ({ isTrusted }) => (touched += Number(isTrusted)), true);
+    // LiveKit looks at this as well.
+    Object.defineProperty(AudioContext.prototype, "state", { get: () => (touched > 1 ? "running" : "suspended") });
     const play = HTMLMediaElement.prototype.play;
+    (window as any).tries = 0;
     HTMLMediaElement.prototype.play = function () {
-      if (touched || this.muted) return play.call(this);
+      (window as any).tries++;
+      if (touched > 1 || this.muted) return play.call(this); // the first press comes at a bad moment
       this.pause();
       return Promise.reject(new DOMException("nobody touched the page", "NotAllowedError"));
     };
@@ -538,21 +750,41 @@ test("the browser plays the others after the first press", async ({ browser }) =
   await bob.goto(site);
   await talking(alice, bob);
   await expect(button(bob, "Turn on sound")).toBeVisible();
+  const tries = () => bob.evaluate(() => (window as any).tries);
+  const before = await tries();
+  await button(bob, "Turn on sound").click();
+  await expect.poll(tries).toBeGreaterThan(before);
+  await expect(button(bob, "Turn on sound")).toBeVisible();
   expect(await voices(bob)).toBe(0);
   await button(bob, "Turn on sound").click();
   await expect(button(bob, "Turn on sound")).toHaveCount(0);
   expect(await voices(bob)).toBe(1);
   await expect(button(alice, "Turn on sound")).toHaveCount(0);
+
+  // After the call no press has to do with it.
+  await button(alice, "Hang up").click();
+  await expect(messages(bob).last()).toHaveText(/^Call · /);
+  await bob.goto("about:blank");
+  await screen.deliver(await rings(alice, device));
+  await screen.press();
+  await bob.goto(site);
+  await expect(button(bob, "Turn on sound")).toBeVisible();
+  await button(alice, "Hang up").click();
+  await expect(messages(bob).last()).toHaveText(/^Call · /);
+  const last = await tries();
+  await bob.locator(".profile").click();
+  await bob.waitForTimeout(200);
+  expect(await tries()).toBe(last);
 });
 
 test("a page rings for every call, and for as long as the call does", async ({ browser }) => {
   const [alice, bob] = await aliceAndBob(browser);
   await bob.addInitScript(() => {
     const notes = ((window as any).notes = []) as number[];
-    const start = OscillatorNode.prototype.start;
-    OscillatorNode.prototype.start = function (at) {
+    const stop = OscillatorNode.prototype.stop;
+    OscillatorNode.prototype.stop = function (at) {
       notes.push(at!);
-      start.call(this, at);
+      stop.call(this, at);
     };
   });
   const { mute } = await line(bob);
@@ -578,17 +810,17 @@ test("a page rings for every call, and for as long as the call does", async ({ b
   });
   await bob.reload();
   await expect(button(bob, "Answer")).toBeVisible();
-  await expect.poll(notes).toBe(6);
+  await expect.poll(notes).toBe(5);
+  expect(await bob.evaluate(() => Math.max(...(window as any).notes))).toBeLessThanOrEqual(1);
   await expect(button(bob, "Answer")).toHaveCount(0); // it hears of no end, but there must have been one
 });
 
 test("notifications are turned on and off in each browser", async ({ browser }) => {
   const bob = await enter(browser, invite(), "Settings", both);
   await subscribes(bob);
-  const asks: string[] = [];
-  bob.on("request", (request) => request.url().endsWith("/api/push") && asks.push(`${request.method()} ${request.postDataJSON()?.language ?? ""}`.trim()));
+  const asks = requests(bob, "/api/push");
   const answers = (status: number) => bob.route("**/api/push", (route) => status ? route.fulfill({ status, json: {} }) : route.abort());
-  const wanted = () => bob.evaluate(() => ["alerts", "subscription"].map((key) => localStorage.getItem(key) !== null));
+  const wanted = async () => (await kept(bob)).map((it) => it !== null);
   // The browser has allowed it, but nobody wanted it.
   await bob.reload();
   await expect(status(bob)).toHaveText("Keep this page open for calls.");
@@ -618,7 +850,7 @@ test("notifications are turned on and off in each browser", async ({ browser }) 
 
   // They are on until the server has heard it.
   await button(bob, "Turn off").click();
-  await expect(bob.getByRole("alert")).toHaveText("That did not work. Check the internet connection and try again.");
+  await expect(bob.getByRole("alert")).toHaveText("Couldn’t turn off call alerts. Try again.");
   await expect(status(bob)).toHaveText("Call alerts are on.");
   expect(await wanted()).toEqual([true, true]);
   await bob.unroute("**/api/push");
@@ -628,14 +860,15 @@ test("notifications are turned on and off in each browser", async ({ browser }) 
   expect(await wanted()).toEqual([false, false]);
   asks.length = 0;
   // What another person wanted in this browser does not count.
-  await bob.evaluate(() => {
-    localStorage.setItem("alerts", "SOMEBODY");
+  await bob.evaluate(async () => {
+    await (await caches.open("alerts")).put("/choice", new Response("SOMEBODY"));
     localStorage.setItem("subscription", JSON.stringify({ endpoint: "https://fcm.googleapis.com/fcm/send/old", key: "old" }));
   });
   await bob.reload();
+  await expect(status(bob)).toHaveText("Keep this page open for calls.");
   await expect(button(bob, "Turn on call alerts")).toBeEnabled();
   await expect.poll(wanted).toEqual([false, false]);
-  expect(asks).toEqual([]);
+  expect(asks).toEqual(["DELETE"]); // the server says who is here now
 });
 
 test("a browser that cannot or may not show notifications says so", async ({ browser }) => {
@@ -690,16 +923,34 @@ test("a page repairs what the server or the browser has lost", async ({ browser 
     const subscription = () => bob.evaluate(() => localStorage.getItem("subscription"));
     const first = await subscription();
 
-    // The household of a backup does not know who listens. The page that is open tells it.
+    // As long as it works, nobody gets a new one, which can take long or fail.
+    await bob.evaluate(() => localStorage.setItem("down", "yes"));
+    const again = bob.waitForResponse("**/api/push");
+    await bob.reload();
+    expect((await again).status()).toBe(200);
+    await expect(status(bob)).toHaveText("Call alerts are on.");
+    expect(await subscription()).toBe(first);
+    await bob.evaluate(() => localStorage.removeItem("down"));
+
+    // The household of a backup does not know who listens. The page that is open tells it. For the server that looks as if the
+    // push service had given the address up, so the page gets a new one.
     const copy = `${own.file}.copy`;
     const restored = `${own.file}.restored`;
     neod("backup", "-db", own.file, copy);
     await stop();
     neod("restore", "-db", restored, copy);
-    const told = bob.waitForRequest((request) => request.url().endsWith("/api/push") && request.method() === "PUT");
+    // But not at once, and until then they are not on.
+    await bob.route("**/api/push", (route) => route.abort());
     stop = await own.start(restored);
-    expect(await (await (await told).response())!.status()).toBe(200);
+    await expect(status(bob)).toHaveText("Couldn’t turn on call alerts. Try again.", { timeout: 20_000 });
     expect(await subscription()).toBe(first);
+    await bob.unroute("**/api/push");
+    const answers: number[] = [];
+    bob.on("response", (response) => response.url().endsWith("/api/push") && answers.push(response.status()));
+    await look(bob);
+    await expect(status(bob)).toHaveText("Call alerts are on.");
+    expect(answers).toEqual([201, 201]);
+    expect(await subscription()).not.toBe(first);
 
     // The browser has given it up.
     await bob.evaluate(() => localStorage.removeItem("subscription"));
@@ -707,9 +958,9 @@ test("a page repairs what the server or the browser has lost", async ({ browser 
     await expect.poll(subscription).not.toBeNull();
     // It belongs to another key.
     const second = await subscription();
-    await bob.evaluate(() => localStorage.setItem("subscription", JSON.stringify({ ...JSON.parse(localStorage.getItem("subscription")!), key: "old" })));
+    await bob.evaluate(() => localStorage.setItem("subscription", JSON.stringify({ ...JSON.parse(localStorage.getItem("subscription")!), key: "b2xk" })));
     await look(bob);
-    await expect.poll(async () => JSON.parse((await subscription()) ?? "{}").key).not.toBe("old");
+    await expect.poll(async () => JSON.parse((await subscription()) ?? "{}").key).not.toBe("b2xk");
     expect(await subscription()).not.toBe(second);
     // The server knows the address from somebody else.
     const third = await subscription();
@@ -722,7 +973,7 @@ test("a page repairs what the server or the browser has lost", async ({ browser 
     neod("revoke", "-db", restored, (await home(bob)).device);
     await look(bob);
     await expect(bob.getByRole("heading", { name: "You are signed out on this browser" })).toBeVisible();
-    await expect.poll(() => bob.evaluate(() => ["alerts", "subscription"].map((key) => localStorage.getItem(key)))).toEqual([null, null]);
+    await expect.poll(() => kept(bob)).toEqual([null, null]);
   } finally {
     await stop();
   }
@@ -739,6 +990,12 @@ test("the end of one call leaves the next one alone", async ({ browser }) => {
   await screen.deliver({ ...first, kind: "missed" });
   expect(await screen.shown()).toHaveLength(2);
   expect(await screen.shown()).toEqual(expect.arrayContaining([...calling(names[0]), ...quiet("Missed call")]));
+
+  // If the word about the end of a call gets lost, its notification stays only until the next call.
+  await (await screen.running()).evaluate(() => (self as any).registration.showNotification("Somebody is calling", { tag: "lost", data: { until: Date.now() - 1 } }));
+  await button(alice, "Hang up").click();
+  await screen.deliver(await rings(alice, device));
+  expect((await screen.shown()).map(({ title }) => title)).not.toContain("Somebody is calling");
 });
 
 test("a page that says nothing does not keep the notification away", async ({ browser }) => {
@@ -746,34 +1003,105 @@ test("a page that says nothing does not keep the notification away", async ({ br
   // It is in front, but it can be from before an update, or its connection hangs.
   await bob.route(`${site}/`, (route) => route.fulfill({ contentType: "text/html", body: "<p>old" }));
   await bob.reload();
-  const ring = await rings(alice, device);
-  await screen.deliver(ring);
+  await screen.deliver(await rings(alice, device));
   expect(await screen.shown()).toEqual(calling(names[0]));
+  // It would not answer either.
+  await screen.press();
+  await expect.poll(screen.opened).toBe("/");
+  const page = await bob.context().newPage();
+  await page.goto(site);
+  await talking(alice, page);
+  await button(page, "Hang up").click();
+  await expect(messages(page).last()).toHaveText(/^Call · /);
+
+  // A window can be closed at the moment of the press.
+  await hide(page, true);
+  await screen.deliver(await rings(alice, device));
+  await screen.press("", true);
+  await expect.poll(screen.opened).toBe("/");
+  const next = await bob.context().newPage();
+  await next.goto(site);
+  await talking(alice, next);
+});
+
+test("calls and messages do not depend on the notifications", async ({ browser }) => {
+  const [alice, bob] = await aliceAndBob(browser, both);
+  await bob.addInitScript(() => {
+    const fails = () => Promise.reject(new DOMException("broken", "UnknownError"));
+    ServiceWorkerContainer.prototype.getRegistration = fails;
+    CacheStorage.prototype.match = fails;
+    CacheStorage.prototype.open = fails;
+  });
+  await bob.reload();
+  await expect(status(bob)).toHaveText("Couldn’t turn on call alerts. Try again.");
+  await button(bob, "Try again").click();
+  await expect(button(bob, "Try again")).toBeEnabled();
+  await button(alice, "Call").click();
+  await button(bob, "Answer").click();
+  await talking(alice, bob);
 });
 
 test("a tab of somebody who was here before turns nothing off", async ({ browser }) => {
-  const old = await enter(browser, invite(), "Before", both);
+  // The server answers this tab while the browser still belongs to the first person, or to nobody. But the answer takes long.
+  for (const status410 of [false, true]) {
+    const old = await enter(browser, invite(), "Before", both);
+    await subscribes(old);
+    await old.reload();
+    await button(old, "Turn on call alerts").click();
+    await expect(status(old)).toHaveText("Call alerts are on.");
+    let late: (() => void) | undefined;
+    await old.route("**/api/home", async (route) => {
+      const response = await route.fetch();
+      await new Promise<void>((resolve) => (late = resolve));
+      const { "set-cookie": _, ...headers } = response.headers();
+      await (status410 ? route.fulfill({ status: 410 }) : route.fulfill({ response, headers }));
+    }, { times: 1 });
+    await look(old);
+    await expect.poll(() => late).toBeDefined();
+    await old.context().clearCookies(); // somebody else gets this browser
+    const page = await old.context().newPage();
+    await page.goto(invite());
+    await page.getByLabel("Your name").fill("After");
+    await button(page, "Accept the invitation").click();
+    await button(page, "Turn on call alerts").click();
+    await expect(status(page)).toHaveText("Call alerts are on.");
+    const before = await kept(page);
+    expect(before).toEqual([(await home(page)).device, expect.any(String)]);
+    const answers: number[] = [];
+    old.on("response", (response) => response.url().endsWith("/api/push") && answers.push(response.status()));
+    late!();
+    if (!status410) await expect.poll(() => answers[0]).toBe(410); // that is not the person who is here now
+    await look(old);
+    await expect(old.locator(".profile")).toHaveText(/After$/);
+    await expect(status(old)).toHaveText("Call alerts are on.");
+    await page.evaluate(() => navigator.locks.request("alerts", () => {})); // nobody is still at it
+    expect(await kept(page)).toEqual(before);
+  }
+});
+
+test("whoever allows the notifications too late turns nothing on", async ({ browser }) => {
+  const old = await enter(browser, invite(), "Slow", both);
   await subscribes(old);
+  await old.evaluate(() => localStorage.setItem("asks", "yes"));
+  await old.addInitScript(() => {
+    if (!localStorage.getItem("asks")) return;
+    Notification.requestPermission = () => new Promise((resolve) => ((window as any).allow = () => resolve("granted")));
+  });
   await old.reload();
-  await expect(status(old)).toHaveText("Keep this page open for calls.");
-  await old.route("**/api/home", (route) => route.abort()); // every answer would bring the session back
-  await old.waitForTimeout(300);
-  await old.context().clearCookies(); // somebody else gets this browser
+  await button(old, "Turn on call alerts").click();
+  await expect.poll(() => old.evaluate(() => typeof (window as any).allow)).toBe("function");
+  await old.route("**/api/home", (route) => route.abort());
+  await old.waitForTimeout(300); // every answer would bring the session back
+  await old.evaluate(() => localStorage.removeItem("asks"));
+  await old.context().clearCookies();
   const page = await old.context().newPage();
   await page.goto(invite());
-  await page.getByLabel("Your name").fill("After");
+  await page.getByLabel("Your name").fill("Quick");
   await button(page, "Accept the invitation").click();
   await button(page, "Turn on call alerts").click();
   await expect(status(page)).toHaveText("Call alerts are on.");
-  const kept = () => page.evaluate(() => ["alerts", "subscription"].map((key) => localStorage.getItem(key)));
-  const before = await kept();
-  expect(before).not.toContain(null);
-  await look(old);
-  await old.waitForTimeout(500);
-  expect(await kept()).toEqual(before);
-  await old.unroute("**/api/home");
-  await look(old);
-  await expect(old.locator(".profile")).toHaveText(/After$/);
-  await expect(status(old)).toHaveText("Call alerts are on.");
-  expect(await kept()).toEqual(before);
+  const before = await kept(page);
+  await old.evaluate(() => (window as any).allow());
+  await expect(status(old)).toHaveText("Couldn’t turn on call alerts. Try again.");
+  expect(await kept(page)).toEqual(before);
 });

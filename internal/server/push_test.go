@@ -20,7 +20,7 @@ import (
 func (h *household) listens(names ...string) {
 	h.t.Helper()
 	for _, name := range names {
-		if code := h.subscribes(name, h.pushes.Subscribe(name)); code != 200 {
+		if code := h.subscribes(name, h.pushes.Subscribe(name)); code != 201 {
 			h.t.Fatalf("%s subscribes: %d", name, code)
 		}
 	}
@@ -271,7 +271,7 @@ func TestWhoeverComesOrGoesWhileItRings(t *testing.T) {
 		if browser.Device == h.who["b4"].Device {
 			browser.Auth = h.pushes.Subscribe("b4").Auth
 		}
-		if err := h.store.Subscribe(browser); err != nil {
+		if _, err := h.store.Subscribe(browser); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -419,7 +419,7 @@ func TestAnAddressThatIsGone(t *testing.T) {
 	// ring lets Peter's computer hear of a call at an address. His phone tells when all is said.
 	ring := func(address store.Push) *callView {
 		t.Helper()
-		if code := h.subscribes("b2", address); code != 200 {
+		if code := h.subscribes("b2", address); code != 201 {
 			t.Fatal(code)
 		}
 		call, _ := h.call("a1", "b2")
@@ -436,7 +436,7 @@ func TestAnAddressThatIsGone(t *testing.T) {
 	call = ring(h.pushes.Subscribe("old"))
 	wait("old")
 	fresh := h.pushes.Subscribe("fresh")
-	if code := h.subscribes("b2", fresh); code != 200 {
+	if code := h.subscribes("b2", fresh); code != 201 {
 		t.Fatal(code)
 	}
 	release() // only now the push service says that the old one is gone
@@ -539,7 +539,7 @@ func TestWhoeverIsSignedInListens(t *testing.T) {
 		}
 	}
 	// Now she signs in there. The browser keeps its address.
-	if code := h.subscribes("c4", all[0]); code != 200 {
+	if code := h.subscribes("c4", all[0]); code != 201 {
 		t.Fatal(code)
 	}
 	call, _ := h.call("a1", "b2")
@@ -574,7 +574,7 @@ func TestWhatABrowserMayAskFor(t *testing.T) {
 		change func(*store.Push)
 		want   int
 	}{
-		{func(p *store.Push) {}, 200},
+		{func(p *store.Push) {}, 201},
 		{func(p *store.Push) { p.Language = "ru" }, 200},
 		{func(p *store.Push) { p.Language = "de" }, 400},
 		{func(p *store.Push) { p.Endpoint = "https://127.0.0.1/" }, 422},

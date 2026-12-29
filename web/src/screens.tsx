@@ -93,9 +93,13 @@ export function Screen({ call, hangUp, contact, me, thread, toggle }: {
                 {myScreen === "failed" && <p role="status"><Icon name="info" />{t.screenFailed}</p>}
                 {view.reconnecting && <p role="status"><Icon name="network" />{t.reconnecting}</p>}
               </header>
-              {/* A press anywhere on the page does it. */}
-              {view.silent && <button class="unsilence"><Icon name="voice" />{t.soundOn}</button>}
-              {myCamera === "failed" && <p class="notice camera-error" role="status">{t.noCamera}</p>}
+              {(view.silent || myCamera === "failed") && (
+                <div class="alerts">
+                  {/* A press anywhere on the page does it. */}
+                  {view.silent && <button class="unsilence"><Icon name="voice" />{t.soundOn}</button>}
+                  {myCamera === "failed" && <p class="notice camera-error" role="status">{t.noCamera}</p>}
+                </div>
+              )}
               {screen ? roster : (
                 <div class="stage">
                   {waiting && (

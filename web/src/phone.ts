@@ -1,5 +1,6 @@
 import { Call } from "./call";
 import { page, patience, type Contact, type Home, type Ring } from "./household";
+import { decided } from "./alerts";
 import { ask } from "./messages";
 
 /** "network": the call broke. "media": it never connected. "server": neod does not answer. */
@@ -47,6 +48,8 @@ interface Held {
  */
 export class Phone {
   held: Held | undefined;
+  /** After a press on a notification: it still rings, and the microphone opens. */
+  private pick: { call?: Call } | undefined;
   /** Why the last attempt failed and when, until the person has read it or there is another call. */
   problem: { contact: string; problem: Problem; beside: string | undefined; since: number } | undefined;
   /** Calls that ended here, and when the server knew it. What it said before still shows them. */
@@ -117,19 +120,29 @@ export class Phone {
    * the browser would ask, or it does not work, the person still has the green button, and their other devices the call.
    */
   async pickUp(ring: Ring): Promise<void> {
-    if (this.busy() || !await microphoneAllowed()) return;
+    const pick: { call?: Call } = this.pick = {};
+    // Meanwhile it can stop, and the person can press a button here or go away.
+    const rings = () => this.pick === pick && !this.busy() && !document.hidden && this.seen?.id === ring.id && this.seen.rings
+      && !this.over.has(ring.id) && this.expired !== ring.id;
+    if (!await microphoneAllowed() || !rings()) return;
     const held = this.attempt(ring.contact, ring.id);
-    const ready = await held.microphone;
-    // Meanwhile it can have stopped, or the person has pressed a button here or is gone.
-    const rings = this.seen?.id === ring.id && this.seen.rings && !this.over.has(ring.id);
-    if (!ready || !rings || this.busy() || document.hidden) return held.call.leave();
+    pick.call = held.call;
+    if (!await held.microphone || !rings()) return held.call.leave();
     this.begin(held);
-    // Without an answer the next home says whether this window has the call. If not, it still rings everywhere.
-    return this.claim(held, ring, (held) => this.confirm(held));
+    // Without an answer the next home says whether this window has the call. If not, it still rings everywhere. But without a
+    // home nobody knows, and the microphone does not stay open for that.
+    return this.claim(held, ring, (held) => {
+      held.deadline = window.setTimeout(() => {
+        this.failed = true;
+        this.explain(held, "server");
+      }, patience);
+      this.confirm(held);
+    });
   }
 
   private async claim(held: Held, ring: Ring, unreachable: (held: Held) => void): Promise<void> {
     this.inform(held, ring);
+    decided(ring.id);
     const answer = await ask(this.device, `/api/calls/${ring.id}/answer`, { page, attempt: held.attempt });
     if (this.held !== held) return;
     if (answer === "refused") return this.drop(); // too late, or another device was faster
@@ -186,7 +199,8 @@ export class Phone {
     if (!held) return;
     if (asked < held.known) {
       // Too old to say whether this window has the place. But the server has confirmed that, and an answer stays an answer.
-      if (held.known === Infinity || call?.id !== held.id || !call!.answered) return;
+      // In a group somebody else can have answered, while it rings here.
+      if (held.known === Infinity || call?.id !== held.id || !call!.answered || call!.rings) return;
       held.answered = true;
       return void this.join(held);
     }
@@ -237,6 +251,7 @@ export class Phone {
    */
   async end({ id, place: from }: Pick<Ring, "id" | "place">, failed = false, attempt = this.attempts): Promise<void> {
     this.over.set(id, Infinity);
+    decided(id);
     this.changed();
     // Until the server knows it, the other person waits. To end a call twice does no harm.
     await this.insist(`/api/calls/${id}/end`, { page, from, failed, attempt });
@@ -250,6 +265,8 @@ export class Phone {
   }
 
   stop(): void {
+    this.pick?.call?.leave();
+    this.pick = undefined;
     clearTimeout(this.held?.deadline);
     this.held?.call.leave();
     this.held = undefined;

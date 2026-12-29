@@ -83,11 +83,15 @@ func left(until time.Time) int { return int(time.Until(until).Seconds()) }
 
 // The errors do not come from elsewhere. Those can contain the address, which is a secret of the browser.
 func (s *Sender) send(to store.Push, message []byte, until time.Time) error {
+	ttl := left(until) // now, and not when it was asked to
+	if ttl < 1 {
+		return errors.New("too late")
+	}
 	ctx, cancel := context.WithDeadline(context.Background(), until)
 	defer cancel()
 	response, err := webpush.SendNotificationWithContext(ctx, message,
 		&webpush.Subscription{Endpoint: to.Endpoint, Keys: webpush.Keys{P256dh: to.P256dh, Auth: to.Auth}},
-		&webpush.Options{HTTPClient: s.client, Subscriber: s.contact, TTL: left(until), Urgency: webpush.UrgencyHigh,
+		&webpush.Options{HTTPClient: s.client, Subscriber: s.contact, TTL: ttl, Urgency: webpush.UrgencyHigh,
 			VAPIDPublicKey: s.keys.Public, VAPIDPrivateKey: s.keys.Private})
 	if late := net.Error(nil); errors.As(err, &late) && late.Timeout() {
 		return errors.New("the push service does not answer")

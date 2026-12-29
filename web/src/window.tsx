@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren, TargetedSubmitEvent } from "preact";
-import { Alerts, forget, notices, onWord } from "./alerts";
+import { Alerts, notices, onWord, rung } from "./alerts";
 import { accept, random, visit, type Contact, type Home, type Invitation, type Visit } from "./household";
 import { listen, onReturn } from "./live";
 import { Outbox, ask } from "./messages";
@@ -19,14 +19,13 @@ export function Household(props: { invitation: Invitation | undefined }) {
   const missed = useRef(false); // some answer did not arrive, and the page may lack something
 
   // One visit at a time. Whoever asks meanwhile shares the one after it, so nobody gets an answer from before.
-  const refresh = () => next.current ??= running.current = running.current.then(async () => {
+  const refresh = () => next.current ??= running.current = running.current.catch(() => {}).then(async () => {
     next.current = undefined;
     missed.current = false;
     const compare = await notices();
     const now = await visit();
     const pressed = compare(now);
     if (now === "unreachable") missed.current = true;
-    if (now === "outside" || now === "signed-out") void forget();
     // Who is already in stays in when the network fails, and nobody loses a half-written name.
     setHome((before) => now === "unreachable" && before !== "loading" ? before : typeof now === "object" ? { ...now, pressed } : now);
   });
@@ -131,7 +130,14 @@ function Window({ home, refresh, missed }: {
   const calling = held?.call.view.phase === "calling";
   // Two calls of the same person can follow each other without a home in between.
   useEffect(() => {
-    if (caller) return ring("incoming", (other!.left ?? 0) / 1000);
+    if (caller) {
+      const { id, left = 0 } = other!;
+      const stop = ring("incoming", (home.asked + left - performance.now()) / 1000, () => rung(id));
+      return () => {
+        rung();
+        stop();
+      };
+    }
     if (calling) return ring("outgoing");
     return;
   }, [caller && other!.id, calling]);
@@ -301,7 +307,7 @@ function CallAlerts({ alerts }: { alerts: Alerts }) {
     <section class="call-alerts" aria-label={t.callAlerts}>
       <p id="call-alerts-state" role="status">{t.alerts[state]}</p>
       {on && windows && <p>{t.leaveBrowserOpen}</p>}
-      {stuck && <p role="alert">{t.joinFailed}</p>}
+      {stuck && <p role="alert">{t.alertsStuck}</p>}
       {state !== "blocked" && state !== "unsupported" && (
         <button class={on ? "quiet" : undefined} aria-describedby="call-alerts-state" disabled={busy || state === "starting"}
           onClick={() => on ? alerts.turnOff() : alerts.turnOn()}>
