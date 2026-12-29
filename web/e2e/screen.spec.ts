@@ -706,6 +706,10 @@ for (const [where, viewport] of [
   await expect.poll(() => screen(bob).evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(1920);
   const video = await screen(bob).elementHandle();
   const scale = async () => (await view(bob)).scale;
+  const rests = (at: { x: number; y: number }) => expect.poll(async () => {
+    const { x, y } = await view(bob);
+    return Math.hypot(x - at.x, y - at.y);
+  }).toBeLessThan(0.01);
   const open = async () => {
     await button(bob, "Messages").click();
     await expect(field(bob)).toBeVisible();
@@ -727,10 +731,24 @@ for (const [where, viewport] of [
   // Beside the conversation the largest is not as large. It comes back.
   while (await button(bob, "Larger").isEnabled()) await button(bob, "Larger").click();
   const largest = await scale();
+  const beginning = await view(bob);
   await open();
   if (where !== "phone") await expect.poll(scale).toBeLessThan(largest * 0.9);
   await close();
   await expect.poll(scale).toBeCloseTo(largest, 2);
+  await rests(beginning);
+
+  // Whoever moves the page beside the conversation stays where they went.
+  await open();
+  if (where !== "phone") {
+    await bob.locator(".frame").hover();
+    await bob.mouse.wheel(0, 900);
+    await expect.poll(async () => (await view(bob)).y).toBeGreaterThan(beginning.y + 0.1);
+    await bob.waitForTimeout(300); // until it has come to rest
+  }
+  const moved = await view(bob);
+  await close();
+  await rests(moved);
 
   // What is a little larger there is less than the whole page here, and is there again.
   if (where === "upright tablet") {
@@ -739,11 +757,13 @@ for (const [where, viewport] of [
     const whole = await scale();
     await button(bob, "Larger").click();
     const larger = await scale();
+    const there = await view(bob);
     expect(larger).toBeGreaterThan(whole * 1.1);
     await close();
     await expect.poll(async () => (await view(bob)).whole).toBe(true);
     await open();
     await expect.poll(scale).toBeCloseTo(larger, 2);
+    await rests(there);
   }
   // The one who presents makes the window narrower. That is the size from then on.
   if (where === "computer") {

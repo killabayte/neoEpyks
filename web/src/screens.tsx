@@ -138,8 +138,10 @@ export function Screen({ call, hangUp, contact, me, thread, toggle }: {
             <>
               <header class="call-strip">
                 <button class="round" aria-label={t.returnToCall} title={t.returnToCall} onClick={toggle}><Icon name="back" /></button>
+                {members && <Trio members={members} />}
                 <div>
                   <bdi class="clip" title={contact.name}>{contact.name}</bdi>
+                  {members && <span class="spoken">{members.map(({ name }) => name).join(", ")}</span>}
                   {view.reconnecting ? <p role="status">{t.reconnecting}</p>
                     : unheard ? <p role="status">{members ? t.waitingOthers : t.waiting}</p>
                     : <Clock since={view.since} />}

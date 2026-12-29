@@ -1026,6 +1026,7 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 
   .call-strip > div { flex: 1; min-width: 0; }
   .call-strip .clip { font-size: 1.125rem; }
+  .call-strip .trio { font-size: 1.2rem; }
 
   .call-strip :is(time, p) {
     display: block;

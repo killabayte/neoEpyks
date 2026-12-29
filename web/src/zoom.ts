@@ -18,6 +18,8 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
   let seen = { x: 0.5, y: 0.5 };
   /** How wide the person made the picture, 0 for all of it. For a while the frame may be too small or too large for that. */
   let chosen = 0;
+  /** Where a frame that changed left the picture, until the person moves it. */
+  let put = "";
   let shape = "";
 
   const middle = () => {
@@ -30,9 +32,11 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
     return { x: (x - left) / width, y: (y - top) / height };
   };
   const size = () => `${frame.clientWidth} ${frame.clientHeight}`;
+  const position = () => `${frame.scrollLeft} ${frame.scrollTop}`;
   const remember = () => {
     seen = under(...middle());
     shape = size();
+    put = "";
   };
   /** Enlarges the picture and brings one of its points under a point of the window. */
   const place = (next: number, point: { x: number; y: number }, x: number, y: number) => {
@@ -40,11 +44,11 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
     video.style.setProperty("--zoom", String(factor));
     const { left, top, width, height } = video.getBoundingClientRect();
     frame.scrollBy(left + point.x * width - x, top + point.y * height - y);
-    remember();
     changed(factor);
   };
   const choose = (...to: Parameters<typeof place>) => {
     place(...to);
+    remember();
     chosen = factor === 1 ? 0 : video.getBoundingClientRect().width;
   };
   const zoomTo = (next: number, x: number, y: number) => choose(next, under(x, y), x, y);
@@ -67,11 +71,13 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
   // Turning a phone, going full screen or a conversation beside it keeps the place and the size of the letters, as far as
   // the limits allow. What they do not allow comes back when they do.
   // The browser may already have scrolled to fit the new shape; that is not what the person chose.
-  frame.addEventListener("scroll", () => size() === shape && remember(), on);
+  frame.addEventListener("scroll", () => size() === shape && position() !== put && remember(), on);
   const turned = new ResizeObserver(() => {
     if (!chosen) return remember();
     const fitting = video.getBoundingClientRect().width / factor;
     place(chosen / fitting, seen, ...middle());
+    shape = size();
+    put = position();
   });
   turned.observe(frame);
 
@@ -119,6 +125,7 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
     // The browser captures fingers by itself; they scroll.
     if (event.pointerType !== "mouse" || !frame.hasPointerCapture(event.pointerId)) return;
     place(factor, held, event.clientX, event.clientY);
+    remember();
   }, on);
 
   return {

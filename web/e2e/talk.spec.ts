@@ -48,6 +48,7 @@ test("on a phone the conversation covers the call, and the call is within reach"
   await expect(field(bob)).not.toBeFocused(); // no keyboard for somebody who only wants to read
   await expect(button(bob, "Mute")).toHaveCount(0); // what is covered cannot be pressed
   await expect(bob.locator(".call-strip time")).toBeVisible();
+  await expect(bob.locator(".call-strip .trio")).toHaveCount(0);
   await talking(bob);
 
   await button(bob, "Return to the call").tap();
@@ -118,9 +119,8 @@ test("a page that is loaded again comes back to the call without the conversatio
 });
 
 test("in the call of a group everybody reads what one writes", async ({ browser }) => {
-  const [[papa, mama, brother], names, family] = await three(browser);
+  const [[papa, mama, brother], names] = await three(browser);
   await button(papa, "New group").click();
-  await papa.getByLabel("Group name").fill(family);
   for (const name of names.slice(1)) await papa.getByRole("checkbox", { name }).check();
   await button(papa, "Create group").click();
   await button(papa, "Call").click();
@@ -138,6 +138,13 @@ test("in the call of a group everybody reads what one writes", async ({ browser 
     await expect(button(page, "Join the call")).toHaveCount(0);
     await expect(button(page, "Call")).toHaveCount(0);
   }
+
+  // Without a name it is called like its people. On a small phone the first of them fills the strip, but the sign of a group is there.
+  await brother.setViewportSize({ width: 320, height: 568 });
+  const strip = brother.locator(".call-strip");
+  expect(await strip.locator(".clip").evaluate((name) => name.scrollWidth > name.clientWidth)).toBe(true);
+  await expect(strip.locator(".trio")).toBeInViewport({ ratio: 1 });
+  for (const name of names) await expect(strip.locator(".spoken")).toContainText(name);
 });
 
 test("whoever writes beside a document sees that a group reads it", async ({ browser }) => {
