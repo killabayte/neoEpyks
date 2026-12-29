@@ -16,10 +16,10 @@ async function family(browser: Browser): Promise<[pages: [Page, Page, Page], nam
   return [pages, names, group];
 }
 
-const people = (page: Page) => page.locator("main:not(.ringing) :is(.people, .roster) > li");
+const people = (page: Page) => page.locator(".side > :not(.ringing) :is(.people, .roster) > li");
 const names = (page: Page) => people(page).locator(".name bdi");
 /** The people who are really there, without those who are on their way or have not answered. */
-const there = (page: Page) => page.locator("main:not(.ringing) :is(.people, .roster) > li:not(.rings, .connecting)");
+const there = (page: Page) => page.locator(".side > :not(.ringing) :is(.people, .roster) > li:not(.rings, .connecting)");
 
 /** Holds up an answer of the server until it opens. */
 function gate() {
@@ -290,11 +290,12 @@ test("one person waits for the others while it still rings", async ({ browser })
   await button(mama, "Answer").click();
   await expect(there(mama)).toHaveCount(2);
   await button(papa, "Hang up").click();
-  await expect(mama.getByRole("status")).toHaveText("Waiting for the others…");
+  const waiting = mama.getByRole("status").getByText("Waiting for the others…");
+  await expect(waiting).toBeVisible();
   await expect(people(mama).filter({ hasText: Brother })).toContainText("Ringing…");
   await button(brother, "Answer").click();
   await expect(there(mama)).toHaveCount(2);
-  await expect(mama.getByRole("status")).toHaveCount(0);
+  await expect(waiting).toHaveCount(0);
   await expect.poll(() => voices(mama)).toBe(1);
 });
 

@@ -162,6 +162,8 @@ Calls ring only while the page is open, and a browser may keep a page silent unt
 
 **Turn on camera** shows your face to the others. It is off when a call begins, and only a press turns it on. If the browser refuses or there is no camera, the call goes on without it. While somebody shows a screen, the faces become small, so the network carries the document first.
 
+**Messages** opens the conversation of the call beside it, and closes it again. The number on the button counts what you have not read. On a phone the conversation covers the call. An arrow above it, or the phone's own Back, leads back to the call, and the red button hangs up from there too.
+
 **Show my screen** opens the browser's own picker: choose the window with the document. One screen is shown at a time. If the other person is showing theirs, yours takes its place, and they can take over again in the same way. If the page of the person who shows is loaded again or loses its connection, their screen is not shown any more until they press the button again. On macOS the system may first ask you to allow the browser to record the screen. A browser without screen capture, today for example Chrome on Android, can only watch ([browser support](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia#browser_compatibility)).
 
 The reader can enlarge the document with the buttons, with two fingers or with Ctrl and the wheel, move it with a finger, the mouse or the scroll bars, and fill the whole screen where the browser supports it.

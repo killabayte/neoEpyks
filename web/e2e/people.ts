@@ -191,7 +191,7 @@ export const button = (page: Page, name: string) => page.getByRole("button", { n
 export async function call(alice: Page, bob: Page): Promise<void> {
   await button(alice, "Call").click();
   await button(bob, "Answer").click();
-  for (const page of [alice, bob]) await expect(page.locator("main:not(.ringing) .people li")).toHaveCount(2);
+  for (const page of [alice, bob]) await expect(page.locator(".side > :not(.ringing) .people li")).toHaveCount(2);
 }
 
 /** Alice and Bob, before a call. The options describe Bob's device. */

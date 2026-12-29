@@ -39,10 +39,17 @@ export function Answer({ label = t.answer, act }: { label?: string; act: () => v
   return <button class="round answer" aria-label={label} title={label} onClick={act}><Icon name="phone" /></button>;
 }
 
-/** The call that this window holds. */
-export function Screen({ call, hangUp, contact, me }: { call: Call; contact: Contact; me: Account; hangUp: () => void }) {
+/** The call that this window holds. thread: its conversation under the given head, if it is open. */
+export function Screen({ call, hangUp, contact, me, thread, toggle }: {
+  call: Call;
+  contact: Contact;
+  me: Account;
+  hangUp: () => void;
+  thread: ((head: ComponentChildren) => ComponentChildren) | undefined;
+  toggle: () => void;
+}) {
   const { view } = call;
-  const { members } = contact;
+  const { members, unread } = contact;
   switch (view.phase) {
     case "connecting":
       return <Ringing contact={contact} me={me} status={t.connecting} hint={t.allowMicrophone}><HangUp act={hangUp} /></Ringing>;
@@ -68,62 +75,100 @@ export function Screen({ call, hangUp, contact, me }: { call: Call; contact: Con
         </ul>
       );
       return (
-        <main class={screen ? "viewer" : waiting ? "call ringing" : "call"}>
-          {screen && <Shared key={screen.video.id} screen={screen} />}
-          {document.fullscreenEnabled && <FullScreen />}
-          <header class="call-info">
-            {screen ? (
-              <p class="source" role="status">{t.screenOf(screen.name)}</p>
-            ) : !waiting && (
-              <h1><bdi>{members || !peer ? contact.name : peer.name}</bdi></h1>
-            )}
-            <Clock since={view.since} />
-            {alone && <p role="status">{members ? t.waitingOthers : t.waiting}</p>}
-            {myScreen === "failed" && <p role="status"><Icon name="info" />{t.screenFailed}</p>}
-            {view.reconnecting && <p role="status"><Icon name="network" />{t.reconnecting}</p>}
-          </header>
-          {myCamera === "failed" && <p class="notice camera-error" role="status">{t.noCamera}</p>}
-          {screen ? roster : (
-            <div class="stage">
-              {waiting && (
-                <>
-                  <div class="waiting">
-                    <div class="avatar"><Icon name="person" /></div>
-                    <p role="status">{t.waiting}</p>
-                  </div>
-                  <Dots />
-                </>
+        <main class={thread ? "talk chatting" : "talk"}>
+          <div class="side">
+            <section class={screen ? "viewer" : waiting ? "call ringing" : "call"}>
+              {screen && <Shared key={screen.video.id} screen={screen} />}
+              {document.fullscreenEnabled && <FullScreen />}
+              <header class="call-info">
+                {screen ? (
+                  <p class="source" role="status">{t.screenOf(screen.name)}</p>
+                ) : !waiting && (
+                  <h1><bdi>{members || !peer ? contact.name : peer.name}</bdi></h1>
+                )}
+                <Clock since={view.since} />
+                {alone && <p role="status">{members ? t.waitingOthers : t.waiting}</p>}
+                {myScreen === "failed" && <p role="status"><Icon name="info" />{t.screenFailed}</p>}
+                {view.reconnecting && <p role="status"><Icon name="network" />{t.reconnecting}</p>}
+              </header>
+              {myCamera === "failed" && <p class="notice camera-error" role="status">{t.noCamera}</p>}
+              {screen ? roster : (
+                <div class="stage">
+                  {waiting && (
+                    <>
+                      <div class="waiting">
+                        <div class="avatar"><Icon name="person" /></div>
+                        <p role="status">{t.waiting}</p>
+                      </div>
+                      <Dots />
+                    </>
+                  )}
+                  {roster}
+                </div>
               )}
-              {roster}
-            </div>
+              {myScreen === "unsupported" && !screen && (
+                <p class="notice" role="status"><Icon name="info" />{t.screenUnsupported}</p>
+              )}
+              {myScreen === "on" && <p class="presenting" role="status"><Icon name="share" />{t.screenOn}</p>}
+              <footer class="actions">
+                <Messages open={thread !== undefined} unread={unread} toggle={toggle} />
+                <button class="round" aria-label={mic} title={mic} aria-pressed={view.muted} onClick={() => call.setMuted(!view.muted)}>
+                  <Icon name={view.muted ? "micOff" : "mic"} />
+                </button>
+                <button class="round" aria-label={camera} title={camera} aria-pressed={filming} onClick={() => call.toggleCamera()}>
+                  <Icon name={filming ? "camera" : "cameraOff"} />
+                </button>
+                {canShow && (
+                  <button class="round" aria-label={t.showScreen} title={t.showScreen} onClick={() => call.showScreen()}>
+                    <Icon name="share" />
+                  </button>
+                )}
+                {(myScreen === "on" || myScreen === "asking") && (
+                  <button class="round stop" aria-label={t.stopScreen} title={t.stopScreen} onClick={() => call.stopScreen()}>
+                    <Icon name="stop" />
+                  </button>
+                )}
+                <HangUp act={hangUp} />
+              </footer>
+            </section>
+          </div>
+          {thread?.(
+            <>
+              <header class="call-strip">
+                <button class="round" aria-label={t.returnToCall} title={t.returnToCall} onClick={toggle}><Icon name="back" /></button>
+                <div>
+                  <bdi class="clip" title={contact.name}>{contact.name}</bdi>
+                  {view.reconnecting ? <p role="status">{t.reconnecting}</p> : <Clock since={view.since} />}
+                </div>
+                <Unread count={unread} />
+                <HangUp act={hangUp} />
+              </header>
+              {myScreen === "on" && <p class="presenting" role="status"><Icon name="share" />{t.screenOn}</p>}
+            </>,
           )}
-          {myScreen === "unsupported" && !screen && (
-            <p class="notice" role="status"><Icon name="info" />{t.screenUnsupported}</p>
-          )}
-          {myScreen === "on" && <p class="presenting" role="status"><Icon name="share" />{t.screenOn}</p>}
-          <footer class="actions">
-            <button class="round" aria-label={mic} title={mic} aria-pressed={view.muted} onClick={() => call.setMuted(!view.muted)}>
-              <Icon name={view.muted ? "micOff" : "mic"} />
-            </button>
-            <button class="round" aria-label={camera} title={camera} aria-pressed={filming} onClick={() => call.toggleCamera()}>
-              <Icon name={filming ? "camera" : "cameraOff"} />
-            </button>
-            {canShow && (
-              <button class="round" aria-label={t.showScreen} title={t.showScreen} onClick={() => call.showScreen()}>
-                <Icon name="share" />
-              </button>
-            )}
-            {(myScreen === "on" || myScreen === "asking") && (
-              <button class="round stop" aria-label={t.stopScreen} title={t.stopScreen} onClick={() => call.stopScreen()}>
-                <Icon name="stop" />
-              </button>
-            )}
-            <HangUp act={hangUp} />
-          </footer>
+          <span id="call-unread" class="spoken" role="status" aria-atomic="true">{unread > 0 && `${t.unread} ${unread}`}</span>
         </main>
       );
     }
   }
+}
+
+/** Opens and closes the conversation of the call. */
+function Messages({ open, unread, toggle }: { open: boolean; unread: number; toggle: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  // Whoever closes it is back at the button, also with the keyboard.
+  useEffect(() => open ? () => button.current?.focus() : undefined, [open]);
+  return (
+    <button class="round messages" aria-label={t.history} title={t.history} aria-pressed={open}
+      aria-describedby={unread ? "call-unread" : undefined} onClick={toggle} ref={button}>
+      <Icon name="chat" />
+      <Unread count={unread} />
+    </button>
+  );
+}
+
+function Unread({ count }: { count: number }) {
+  return count > 0 ? <span class="message-count" aria-hidden="true">{count > 99 ? "99+" : count}</span> : null;
 }
 
 export function ProblemPage({ problem, retry, redial, back }: {
@@ -331,6 +376,7 @@ const paths = {
   back: "M20 12H4M11 5l-7 7 7 7",
   missed: "M4 5l7.5 7.5L20 4M4 11V5h6M3 20c1.5-6 16.5-6 18 0",
   send: "M2 3.2 22 12 2 20.8 4 14l11-2-11-2Z",
+  chat: "M21 10.5C21 15 17 18 12 18c-1.1 0-2.2-.1-3.2-.4L4 21l1.2-5.3A7 7 0 0 1 3 10.5C3 6 7 3 12 3s9 3 9 7.5Z",
 };
 
 export function Icon({ name }: { name: keyof typeof paths }) {

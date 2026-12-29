@@ -720,7 +720,7 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   gap: 0;
   padding: 2px;
 }
-@media (orientation: portrait) {
+@container call (orientation: portrait) {
   .people.gallery { --columns: var(--tall); --rows: var(--tall-rows); }
 }
 .gallery li, .gallery li:only-child {
@@ -882,7 +882,7 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 .film .voice, .roster .film .voice, .roster .film + * .muted { inset: auto -3px -3px auto; transform: none; }
 .film .voice { width: 24px; }
 
-@media (max-width: 800px), (max-height: 530px) {
+@container call (max-width: 800px) or (max-height: 530px) {
   .roster :is(.name, .state) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .roster li { gap: 0; }
   .roster { gap: 12px; padding: 8px; }
@@ -894,7 +894,7 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 }
 
 /* On an upright phone the people stand below the page. */
-@media (max-width: 620px) {
+@container call (max-width: 640px) {
   .viewer {
     grid-template:
       "info tools full" auto
@@ -911,14 +911,14 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 }
 
 /* On a lying one they stand to the left, and the controls to the right. */
-@media (orientation: landscape) and (max-height: 530px) {
+@container call (orientation: landscape) and (max-height: 530px) {
   .viewer {
     grid-template:
       "alert alert alert alert" auto
       "roster document whole full" 48px
       "roster document smaller larger" 48px
       "roster document info info" minmax(0, 1fr)
-      "roster document actions actions" 96px / 56px minmax(0, 1fr) 52px 52px;
+      "roster document actions actions" auto / 56px minmax(0, 1fr) 52px 52px;
   }
   .viewer .full, .tools button { position: static; place-self: center; }
   .viewer .full { grid-area: full; }
@@ -942,4 +942,111 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .presenting { border-block: 2px solid CanvasText; }
   :focus-visible, .call :focus-visible, .viewer :focus-visible { outline-color: Highlight; }
   .document:has(:focus-visible)::after { border-color: CanvasText; }
+}
+
+/* Messages in a live call */
+.talk {
+  display: grid;
+  height: 100vh;
+  height: 100dvh;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.talk.chatting {
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 32vw, 450px);
+}
+
+.talk > .side { container: call / size; }
+.side > :is(.call, .viewer) { height: 100%; }
+.talk > .thread { min-height: 0; }
+
+.call-strip, .call-strip + .presenting { display: none; }
+
+/* An unread message in the conversation of this call. */
+.messages { position: relative; }
+
+.message-count {
+  flex: none;
+  min-width: 20px;
+  padding: 0 4px;
+  border-radius: 1em;
+  background: #ffce75;
+  color: #482600;
+  box-shadow: 0 0 0 2px #03111c;
+  font: 700 13px/20px "Segoe UI", system-ui, sans-serif;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.messages .message-count {
+  position: absolute;
+  top: -5px;
+  right: 0;
+}
+
+/* Give Thread time to read a message that is already in sight. */
+.chatting .message-count { animation: unread 0s 1s backwards; }
+
+/* On a phone the conversation occupies the same place as the call. */
+@media (width < 800px), (max-height: 530px) {
+  .talk.chatting {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .talk.chatting > .side,
+  .talk.chatting > .thread {
+    grid-area: 1 / 1;
+  }
+
+  .talk.chatting > .side { visibility: hidden; }
+
+  .call-strip {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    padding: max(4px, env(safe-area-inset-top))
+             max(8px, env(safe-area-inset-right))
+             4px
+             max(8px, env(safe-area-inset-left));
+    background: #092a43;
+    color: white;
+  }
+
+  .call-strip + .presenting {
+    display: flex;
+    padding-block: 4px;
+    font-size: 1rem;
+  }
+
+  .call-strip > div { flex: 1; min-width: 0; }
+  .call-strip .clip { font-size: 1.125rem; }
+
+  .call-strip :is(time, p) {
+    display: block;
+    color: #c7ecfc;
+    font-size: .9rem;
+  }
+
+  .call-strip :focus-visible {
+    outline-color: white;
+    outline-offset: 0;
+  }
+}
+
+/* Leave room for the people and for messages on a lying phone. */
+@media (max-height: 530px) {
+  .talk .call > .notice:not(.camera-error) {
+    padding-block: 0;
+    line-height: 1.2;
+  }
+
+  .talk .history, .talk .composer { padding-block: 6px; }
+  .talk .composer textarea { max-height: 25dvh; }
+}
+
+@media (forced-colors: active) {
+  .message-count { outline: 1px solid CanvasText; }
+  .call-strip :focus-visible { outline-color: Highlight; }
 }

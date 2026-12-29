@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request, type Route, type WebSocketRoute } from "@playwright/test";
-import { aliceAndBob, allowCamera, button, call, everybodyLeaves, face, fresh, heard, line, look, openDocument, pair, screen, sent, show, three, voices } from "./people";
+import { aliceAndBob, allowCamera, button, call, everybodyLeaves, face, field, fresh, heard, line, look, openDocument, pair, screen, sent, show, three, voices } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -695,4 +695,27 @@ test("full screen stays while a document comes and goes, and ends with the call"
   await bob.bringToFront();
   await button(bob, "Hang up").click();
   await expect.poll(full).toBe(false);
+});
+
+for (const [where, viewport] of [
+  ["computer", { width: 1366, height: 768 }], ["upright tablet", { width: 800, height: 1280 }], ["phone", { width: 390, height: 844 }],
+] as const) test(`on a ${where} the enlarged document stays as it is when the conversation opens and closes`, async ({ browser }) => {
+  const [alice, bob] = await pair(browser, { viewport });
+  await openDocument(alice);
+  await show(alice);
+  await expect.poll(() => screen(bob).evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(1920);
+  await button(bob, "Larger").click();
+  await button(bob, "Larger").click();
+  const video = await screen(bob).elementHandle();
+  const before = await view(bob);
+  expect(before.whole).toBe(false);
+  await button(bob, "Messages").click();
+  await expect(field(bob)).toBeVisible();
+  await expect.poll(async () => (await view(bob)).scale).toBeCloseTo(before.scale, 2);
+  await bob.goBack();
+  await expect(field(bob)).toHaveCount(0);
+  await expect.poll(async () => (await view(bob)).scale).toBeCloseTo(before.scale, 2);
+  await expect.poll(async () => (await view(bob)).x).toBeCloseTo(before.x, 1);
+  expect(await screen(bob).evaluate((now, then) => now === then && !(now as HTMLVideoElement).paused, video)).toBe(true);
+  expect(await heard(bob)).toBeGreaterThan(0.0001);
 });
