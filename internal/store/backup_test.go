@@ -191,6 +191,10 @@ func TestARestoredHousehold(t *testing.T) {
 		t.Fatal(err)
 	}
 	unused := []string{invited(t, s, ""), invited(t, s, anna.ID)}
+	keys, _ := s.PushKeys(func() (PushKeys, error) { return PushKeys{"public", "private"}, nil })
+	if err := s.Subscribe(Push{anna.Device, "https://push-address", "push-key", "push-secret", "en"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.Exec("ANALYZE"); err != nil { // the operator may do that
 		t.Fatal(err)
 	}
@@ -206,6 +210,13 @@ func TestARestoredHousehold(t *testing.T) {
 		t.Error("restoring changed the backup")
 	}
 
+	restored, _ := os.ReadFile(elsewhere)
+	for _, secret := range []string{"push-address", "push-key", "push-secret"} {
+		if !bytes.Contains(kept, []byte(secret)) || bytes.Contains(restored, []byte(secret)) {
+			t.Errorf("%s: only the backup should have it", secret)
+		}
+	}
+
 	r := opened(t, elsewhere)
 	if who, err := r.Who("phone"); err != nil || who != anna {
 		t.Errorf("Anna is %+v, %v", who, err)
@@ -217,6 +228,13 @@ func TestARestoredHousehold(t *testing.T) {
 		if err := r.Join(link, "stranger", "Eve"); !errors.Is(err, ErrInvite) {
 			t.Errorf("an unused invitation: %v", err)
 		}
+	}
+	// Browsers listen only to the old key, but perhaps not any more.
+	if same, err := r.PushKeys(nil); err != nil || same != keys {
+		t.Errorf("the key: %+v, %v", same, err)
+	}
+	if left, err := r.Pushes(anna.ID); err != nil || len(left) > 0 {
+		t.Errorf("still rings at %+v, %v", left, err)
 	}
 	// The answers to these requests were lost before the backup.
 	if err := r.Join(token, "phone", "Anna"); err != nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/killabayte/neoEpyks/internal/media"
+	"github.com/killabayte/neoEpyks/internal/push"
 	"github.com/killabayte/neoEpyks/internal/store"
 )
 
@@ -29,7 +30,7 @@ func TestLive(t *testing.T) {
 	}
 	defer household.Close()
 	target, _ := url.Parse("http://127.0.0.1:1")
-	neod := httptest.NewServer(New(fstest.MapFS{}, household, target, media.Keys{Key: "key", Secret: "secret"}))
+	neod := httptest.NewServer(New(fstest.MapFS{}, household, target, media.Keys{Key: "key", Secret: "secret"}, &push.Sender{}))
 	defer neod.Close()
 	join := func(name, account string) store.Session {
 		invitation, _ := household.Invite("example.org", account)

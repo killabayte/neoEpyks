@@ -63,7 +63,19 @@ ALTER TABLE events ADD COLUMN call TEXT; -- what became of a call, written by th
 ALTER TABLE events ADD COLUMN seconds INTEGER;`, `
 -- A group is a room without a pair. Its created_at counts milliseconds, like its messages.
 ALTER TABLE rooms ADD COLUMN name TEXT; -- of a group, empty if nobody gave it one
-ALTER TABLE rooms ADD COLUMN created_by TEXT REFERENCES accounts (id); -- NULL for a pair`}
+ALTER TABLE rooms ADD COLUMN created_by TEXT REFERENCES accounts (id); -- NULL for a pair`, `
+CREATE TABLE pushes ( -- where a browser wants to hear of calls while its page is closed
+	device_id TEXT PRIMARY KEY REFERENCES devices (id),
+	endpoint  TEXT NOT NULL UNIQUE, -- a secret, like the two keys
+	p256dh    TEXT NOT NULL,
+	auth      TEXT NOT NULL,
+	language  TEXT NOT NULL
+) STRICT;
+CREATE TABLE push_keys ( -- the one pair of this household
+	one     INTEGER PRIMARY KEY DEFAULT 1 CHECK (one = 1),
+	public  TEXT NOT NULL,
+	private TEXT NOT NULL
+) STRICT;`}
 
 // Create opens the household and starts a new one if the file is missing.
 func Create(path string) (*Store, error) {

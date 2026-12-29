@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/killabayte/neoEpyks/internal/media"
+	"github.com/killabayte/neoEpyks/internal/push"
 	"github.com/killabayte/neoEpyks/internal/server"
 	"github.com/killabayte/neoEpyks/internal/store"
 	"github.com/killabayte/neoEpyks/web"
@@ -81,9 +82,13 @@ func serve(args []string) error {
 		return err
 	}
 	defer household.Close()
+	wakes, err := household.PushKeys(push.NewKeys)
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           server.New(web.Files(), household, target, keys),
+		Handler:           server.New(web.Files(), household, target, keys, push.New(wakes, contact(os.Getenv("NEOD_URL")), http.DefaultTransport)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -101,4 +106,13 @@ func serve(args []string) error {
 	closing, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	return srv.Shutdown(closing)
+}
+
+// contact is what the push services learn about this server, and nothing else that stands in its address. The local trial has
+// none of its own.
+func contact(address string) string {
+	if home, err := url.Parse(address); err == nil && home.Scheme == "https" && home.Hostname() != "" {
+		return "https://" + home.Host
+	}
+	return "https://localhost"
 }

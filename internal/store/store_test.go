@@ -116,8 +116,15 @@ func TestAPersonLosesADeviceAndComesBack(t *testing.T) {
 		}
 	}
 	list()
-	if err := s.Revoke(devices["Anna"].ID); err != nil {
+	push := Push{anna.Device, "https://push", "key", "secret", "en"}
+	if err := errors.Join(s.Subscribe(push), s.Revoke(devices["Anna"].ID)); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.Subscribe(push); !errors.Is(err, ErrNoDevice) {
+		t.Errorf("a revoked device wants to hear of calls: %v", err)
+	}
+	if left := rows(t, s.db, "SELECT * FROM pushes"); len(left) > 0 {
+		t.Errorf("a revoked device left %v", left)
 	}
 	if err := s.Revoke(devices["Anna"].ID); !errors.Is(err, ErrNoDevice) {
 		t.Errorf("revoked twice: %v", err)

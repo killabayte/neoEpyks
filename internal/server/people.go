@@ -1,13 +1,17 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"regexp"
+	"time"
 
+	"github.com/killabayte/neoEpyks/internal/push"
 	"github.com/killabayte/neoEpyks/internal/store"
 )
 
@@ -21,6 +25,7 @@ type people struct {
 	run   string // drawn at every start. The household can be one that was restored from an older backup
 	hub   *hub
 	calls *calls
+	push  *push.Sender
 	pace  pace
 }
 
@@ -47,6 +52,11 @@ func (p people) join(w http.ResponseWriter, r *http.Request) {
 // signedIn lets only requests with a session through.
 func (p people) signedIn(next func(http.ResponseWriter, *http.Request, store.Session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// First everything has to be here. While somebody waits with the rest, their browser can be revoked.
+		if !whole(w, r) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		cookie, err := r.Cookie(sessionCookie)
 		if err != nil {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -61,6 +71,24 @@ func (p people) signedIn(next func(http.ResponseWriter, *http.Request, store.Ses
 			next(w, r, me)
 		}
 	}
+}
+
+// whole waits for the rest of a request, but not for long. A payload can grow up to six times when it is escaped.
+func whole(w http.ResponseWriter, r *http.Request) bool {
+	if r.Body == http.NoBody {
+		return true
+	}
+	control := http.NewResponseController(w)
+	if control.SetReadDeadline(time.Now().Add(30*time.Second)) != nil {
+		return false
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 6*maxPayload+1024))
+	if err != nil {
+		control.SetReadDeadline(time.Now()) // the server would wait for what is still missing
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return control.SetReadDeadline(time.Time{}) == nil
 }
 
 // asDevice also makes sure that the page belongs to the session. Somebody can sign in anew in another tab while a
@@ -97,7 +125,8 @@ func (p people) home(w http.ResponseWriter, r *http.Request, me store.Session) {
 		}
 	}
 	p.unlock()
-	answer(w, map[string]any{"run": p.run, "me": me.Person, "device": me.Device, "people": entries, "call": call, "lastCall": last}, err)
+	answer(w, map[string]any{"run": p.run, "me": me.Person, "device": me.Device, "people": entries, "call": call, "lastCall": last,
+		"pushKey": p.push.Public()}, err)
 }
 
 // remember keeps the browser signed in for as long as browsers allow, counted from the last visit.

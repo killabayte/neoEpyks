@@ -15,6 +15,8 @@ RUN CGO_ENABLED=0 go build -o /neod ./cmd/neod && mkdir /data
 
 FROM scratch
 COPY --from=server /neod /neod
+# To recognise the push services of the browsers.
+COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 # A new volume takes the owner from here.
 COPY --from=server --chown=65532:65532 /data /data
 USER 65532:65532

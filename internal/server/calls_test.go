@@ -19,15 +19,20 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/killabayte/neoEpyks/internal/media"
+	"github.com/killabayte/neoEpyks/internal/push"
+	"github.com/killabayte/neoEpyks/internal/push/pushtest"
 	"github.com/killabayte/neoEpyks/internal/store"
 )
 
 // household is a server with people who have one page open each. Names are two hexadecimal digits.
 type household struct {
-	t     *testing.T
-	url   string
-	store *store.Store
-	who   map[string]store.Session
+	t       *testing.T
+	url     string
+	store   *store.Store
+	who     map[string]store.Session
+	handler http.Handler
+	sender  *push.Sender
+	pushes  *pushtest.Service // of all the browsers
 }
 
 func newHousehold(t *testing.T, names ...string) *household {
@@ -43,9 +48,17 @@ func newHouseholdAt(t *testing.T, livekit string, names ...string) *household {
 	}
 	t.Cleanup(func() { people.Close() })
 	target, _ := url.Parse(livekit)
-	neod := httptest.NewServer(New(fstest.MapFS{}, people, target, media.Keys{Key: "key", Secret: "secret"}))
+	pushes := pushtest.NewService(t)
+	keys, err := people.PushKeys(push.NewKeys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushes.Public = keys.Public
+	sender := push.New(keys, "https://example.org", pushes.Transport())
+	handler := New(fstest.MapFS{}, people, target, media.Keys{Key: "key", Secret: "secret"}, sender)
+	neod := httptest.NewServer(handler)
 	t.Cleanup(neod.Close)
-	h := &household{t, neod.URL, people, map[string]store.Session{}}
+	h := &household{t, neod.URL, people, map[string]store.Session{}, handler, sender, pushes}
 	for _, name := range names {
 		h.join(name, "")
 	}
