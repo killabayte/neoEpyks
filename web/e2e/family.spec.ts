@@ -1,0 +1,126 @@
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { button, call, contact, everybodyLeaves, heard, messages, openDocument, screen, show, three, voices } from "./people";
+
+test.afterEach(everybodyLeaves);
+
+/** Three people with a group that all of them have open. */
+async function family(browser: Browser): Promise<[pages: [Page, Page, Page], names: [string, string, string], family: string]> {
+  const [pages, names, group] = await three(browser);
+  const [papa, ...others] = pages;
+  await button(papa, "New group").click();
+  await papa.getByLabel("Group name").fill(group);
+  for (const name of names.slice(1)) await papa.getByRole("checkbox", { name }).check();
+  await button(papa, "Create group").click();
+  for (const page of others) await contact(page, group).click();
+  await expect(button(papa, "Call")).toBeVisible();
+  return [pages, names, group];
+}
+
+const people = (page: Page) => page.locator("main:not(.ringing) :is(.people, .roster) > li");
+const names = (page: Page) => people(page).locator(".name bdi");
+/** The people who are really there, without those who are on their way or have not answered. */
+const there = (page: Page) => page.locator("main:not(.ringing) :is(.people, .roster) > li:not(.rings, .connecting)");
+
+test("three people talk, and come and go while one of them presents", async ({ browser }) => {
+  const [[papa, mama, brother], [Papa, Mama, Brother], group] = await family(browser);
+  await button(papa, "Call").click();
+  await expect(papa.getByRole("heading", { name: group })).toBeVisible();
+  await expect(papa.getByRole("status")).toHaveText("Calling…");
+  for (const page of [mama, brother]) {
+    await expect(page.getByRole("heading", { name: `${Papa} is calling` })).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText(group);
+  }
+  // The first answer begins the talk, and it still rings for the third.
+  await button(mama, "Answer").click();
+  for (const page of [papa, mama]) {
+    await expect(there(page)).toHaveCount(2);
+    await expect(people(page).filter({ hasText: Brother })).toContainText("Ringing…");
+  }
+  await expect(button(brother, "Answer")).toBeVisible();
+  await button(brother, "Answer").click();
+  for (const page of [papa, mama, brother]) await expect(there(page)).toHaveCount(3);
+  await expect(names(papa).last()).toHaveText(Papa); // oneself comes last
+  for (const page of [papa, mama, brother]) await expect.poll(() => voices(page)).toBe(2);
+
+  await openDocument(mama);
+  await show(mama);
+  for (const page of [papa, brother]) await expect(screen(page, "Mama")).toBeVisible();
+  for (const page of [papa, brother]) await expect(there(page)).toHaveCount(3);
+
+  // Whoever began the call leaves. The others and the document stay.
+  await papa.bringToFront();
+  await button(papa, "Hang up").click();
+  await expect(papa.getByText(/^In the call: /)).toContainText(Mama);
+  await expect(messages(papa)).toHaveCount(0); // no line yet
+  await expect(there(brother)).toHaveCount(2);
+  await expect(screen(brother, "Mama")).toBeVisible();
+  await expect.poll(() => voices(brother)).toBe(1);
+  await button(papa, "Join the call").click();
+  await expect(screen(papa, "Mama")).toBeVisible();
+  for (const page of [papa, mama, brother]) await expect.poll(() => voices(page)).toBe(2);
+
+  // The one who presents leaves.
+  await button(mama, "Hang up").click();
+  for (const page of [papa, brother]) {
+    await expect(screen(page, "Mama")).toHaveCount(0);
+    await expect(there(page)).toHaveCount(2);
+  }
+  await button(brother, "Hang up").click();
+  for (const page of [papa, mama, brother]) {
+    await expect(messages(page).last()).toContainText(/^Call · /);
+    await expect(button(page, "Call")).toBeVisible();
+    await expect(contact(page, group)).toHaveAccessibleName(group); // no news
+  }
+});
+
+test("a group call that nobody answers, and one that is cancelled", async ({ browser }) => {
+  const [[papa, mama, brother]] = await family(browser);
+  await button(papa, "Call").click();
+  await button(mama, "Decline").click();
+  await expect(papa.getByRole("status")).toHaveText("Calling…"); // the other one can still answer
+  await button(brother, "Decline").click();
+  for (const page of [papa, mama, brother]) await expect(messages(page).last()).toContainText("No answer");
+  await button(brother, "Call").click();
+  await expect(button(papa, "Answer")).toBeVisible();
+  await button(brother, "Hang up").click();
+  for (const page of [papa, mama, brother]) await expect(messages(page).last()).toContainText("Call cancelled");
+});
+
+test("whoever declined or was in another call comes in later", async ({ browser }) => {
+  const [[papa, mama, brother], [Papa, , Brother], group] = await family(browser);
+  // The two others talk with each other, so it rings for nobody.
+  await contact(mama, Brother).click();
+  await call(mama, brother);
+  await button(papa, "Call").click();
+  await expect(messages(papa).last()).toContainText("Busy");
+  await button(brother, "Hang up").click();
+  await button(papa, "Call").click();
+  await button(mama, "Answer").click();
+  await button(brother, "Decline").click();
+  await expect(people(papa)).toHaveCount(2);
+  await contact(brother, group).click();
+  await expect(brother.getByText(/^In the call: /)).toContainText(Papa);
+  await button(brother, "Join the call").click();
+  for (const page of [papa, mama, brother]) await expect.poll(() => voices(page)).toBe(2);
+});
+
+test("a page that is loaded again comes back, and another window takes its place", async ({ browser }) => {
+  const [[papa, mama, brother], [, Mama]] = await family(browser);
+  await button(papa, "Call").click();
+  for (const page of [mama, brother]) await button(page, "Answer").click();
+  for (const page of [papa, mama, brother]) await expect(there(page)).toHaveCount(3);
+  await mama.reload();
+  await expect(people(papa).filter({ hasText: Mama })).toContainText("Connecting…");
+  await expect.poll(() => voices(brother)).toBe(1); // the others go on
+  await button(mama, "Return to the call").click();
+  for (const page of [papa, mama, brother]) await expect.poll(() => voices(page)).toBe(2);
+
+  const tab = await mama.context().newPage();
+  await tab.goto("/");
+  await button(tab, "Return to the call").click();
+  await expect(there(tab)).toHaveCount(3);
+  await expect(button(mama, "Return to the call")).toBeVisible(); // and no word about a call that broke
+  await expect(there(papa)).toHaveCount(3);
+  for (const page of [papa, tab, brother]) await expect.poll(() => voices(page)).toBe(2);
+  expect(await heard(mama)).toBe(0);
+});

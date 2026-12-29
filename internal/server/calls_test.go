@@ -32,12 +32,17 @@ type household struct {
 
 func newHousehold(t *testing.T, names ...string) *household {
 	t.Helper()
+	return newHouseholdAt(t, "http://127.0.0.1:1", names...)
+}
+
+func newHouseholdAt(t *testing.T, livekit string, names ...string) *household {
+	t.Helper()
 	people, err := store.Create(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { people.Close() })
-	target, _ := url.Parse("http://127.0.0.1:1")
+	target, _ := url.Parse(livekit)
 	neod := httptest.NewServer(New(fstest.MapFS{}, people, target, media.Keys{Key: "key", Secret: "secret"}))
 	t.Cleanup(neod.Close)
 	h := &household{t, neod.URL, people, map[string]store.Session{}}
@@ -89,6 +94,16 @@ func (h *household) call(name, other string) (*callView, int) {
 func (h *household) act(name, id, what string) int {
 	h.t.Helper()
 	return h.ask(name, "POST", "/api/calls/"+id+"/"+what, map[string]any{}, nil)
+}
+
+// grant is what lets the page of a person into LiveKit.
+func (h *household) grant(name, id string) string {
+	h.t.Helper()
+	var in struct{ Grant string }
+	if code := h.ask(name, "POST", "/api/calls/"+id+"/join", map[string]any{}, &in); code != 200 || in.Grant == "" {
+		h.t.Fatalf("%s joins: %d", name, code)
+	}
+	return in.Grant
 }
 
 // last is what the page of a person learns about its last answered call.
@@ -178,11 +193,11 @@ func TestOutcomes(t *testing.T) {
 		{func(id string) { h.act("b2", id, "answer"); h.act("b2", id, "end") }, ` ended 0 0`},
 	} {
 		view, code := h.call("a1", "b2")
-		if code != 200 || view.Incoming || view.Answered || view.Person != h.who["b2"].ID {
+		if code != 200 || view.Rings || view.Answered || view.Contact != h.who["b2"].ID {
 			t.Fatalf("calling: %d, %+v", code, view)
 		}
 		for _, device := range []string{"b2", "c4"} {
-			if seen := h.current(device); seen == nil || seen.ID != view.ID || !seen.Incoming || seen.Person != h.who["a1"].ID {
+			if seen := h.current(device); seen == nil || seen.ID != view.ID || !seen.Rings || seen.Contact != h.who["a1"].ID {
 				t.Errorf("%s sees %+v", device, seen)
 			}
 		}

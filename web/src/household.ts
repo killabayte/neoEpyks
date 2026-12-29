@@ -20,6 +20,8 @@ export interface Group {
   unread: number;
   /** Everybody, also oneself. */
   members: Person[];
+  /** The call that runs there now, and the accounts in it. */
+  call?: { id: string; people: string[] };
 }
 
 /** An entry of the contacts. Whoever has members is a group. */
@@ -28,9 +30,13 @@ export type Contact = Direct | Group;
 /** A call as this device sees it. */
 export interface Ring {
   id: string;
-  /** The other account. */
-  person: string;
-  incoming: boolean;
+  /** The other account, or the group. */
+  contact: string;
+  /** The account that began it. */
+  caller: string;
+  /** It rings for this person. */
+  rings: boolean;
+  /** Somebody answered. */
   answered: boolean;
   /** The window of this device that holds it. */
   page?: string;
@@ -38,6 +44,8 @@ export interface Ring {
   show: string;
   /** The account that shows it now. */
   presenter?: string;
+  /** Of a group: who is in the call, under which name LiveKit knows them, and for whom it still rings. */
+  people?: { id: string; participant?: string }[];
 }
 
 export interface Home {

@@ -15,11 +15,15 @@ import {
 import { random } from "./household";
 
 export interface Person {
+  /** Their device. In a group their account. */
   id: string;
-  name: string;
+  /** Not known in a group: the page knows the names of its members. */
+  name?: string;
   me: boolean;
   speaking: boolean;
   muted: boolean;
+  /** In a group: it still rings for them, or they are on their way in or back. */
+  state?: "rings" | "connecting";
 }
 
 /** A screen that somebody else in the call is showing. */
@@ -74,6 +78,8 @@ export class Call {
   #since = 0;
   /** Screens of the others by the ID of their showing. LiveKit still lists a track while it announces that it is gone. */
   #screens = new Map<string, SharedScreen & { track: RemoteTrack; person: Participant }>();
+  /** The others in the call of a group, as the server says. */
+  #others: { id: string; participant?: string }[] | undefined;
   /** What the server said last: the last screen that was shown, and whether the other person shows it now. */
   latest = "";
   #watching = false;
@@ -198,8 +204,9 @@ export class Call {
     if (this.#showing) this.#end(this.#showing);
   }
 
-  /** What the server says about the turns. The IDs never come back, so an ID that is neither old nor new is a later one. */
-  follow(show: string, presenter: "me" | "other" | undefined): void {
+  /** What the server says about the turns, and in a group about the others. The IDs of screens never come back, so an ID that is neither old nor new is a later one. */
+  follow(show: string, presenter: "me" | "other" | undefined, others?: { id: string; participant?: string }[]): void {
+    this.#others = others;
     this.latest = show;
     this.#watching = presenter === "other";
     const showing = this.#showing;
@@ -273,7 +280,7 @@ export class Call {
     room.on(RoomEvent.Disconnected, (reason) => {
       // When the page is closed or loaded again, the server gives it time to come back.
       if (this.#over || reason === DisconnectReason.CLIENT_INITIATED) return;
-      const elsewhere = reason === DisconnectReason.DUPLICATE_IDENTITY;
+      const elsewhere = reason === DisconnectReason.DUPLICATE_IDENTITY || reason === DisconnectReason.PARTICIPANT_REMOVED;
       // While joining, connect() itself reports any other failure.
       if (elsewhere || this.#joined) this.lost(elsewhere);
     });
@@ -291,13 +298,19 @@ export class Call {
     });
     const lost = (p: Participant) => p.connectionQuality === ConnectionQuality.Lost;
     const others = [...room.remoteParticipants.values()];
+    // In a group the server knows who belongs here, and one person's trouble is not everybody's.
+    const group = this.#others?.map(({ id, participant }): Person => {
+      const p = participant === undefined ? undefined : room.remoteParticipants.get(participant);
+      if (p && !lost(p)) return { ...person(p), id };
+      return { id, me: false, speaking: false, muted: false, state: participant === undefined ? "rings" : "connecting" };
+    });
     const screen = this.#watching && !this.#showing?.mine ? this.#screens.get(this.latest) : undefined;
     this.#show({
       phase: "live",
-      people: [room.localParticipant, ...others].map(person),
+      people: group ? [...group, person(room.localParticipant)] : [room.localParticipant, ...others].map(person),
       muted: !room.localParticipant.isMicrophoneEnabled,
       // LiveKit says it of the other person long before it gives them up.
-      reconnecting: room.state !== ConnectionState.Connected || others.some(lost),
+      reconnecting: room.state !== ConnectionState.Connected || !group && others.some(lost),
       since: this.#since,
       // When LiveKit loses somebody, the picture stands still for a while before the track is gone.
       screen: screen && lost(screen.person) ? undefined : screen,

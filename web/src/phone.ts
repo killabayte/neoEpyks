@@ -1,5 +1,5 @@
 import { Call } from "./call";
-import { page, patience, type Home, type Ring } from "./household";
+import { page, patience, type Contact, type Home, type Ring } from "./household";
 import { ask } from "./messages";
 
 /** "network": the call broke. "media": it never connected. "server": neod does not answer. */
@@ -9,8 +9,8 @@ export type Problem = "microphone" | "network" | "media" | "server" | "elsewhere
 const longestRing = 35_000;
 
 interface Held {
-  /** The other account. */
-  person: string;
+  /** The other account, or the group. */
+  contact: string;
   /** Counts what this window tries. The server ignores what an earlier attempt still says after a later one began. */
   attempt: number;
   /** The call that this window did not hold when the person pressed the button. */
@@ -40,7 +40,7 @@ interface Held {
 export class Phone {
   held: Held | undefined;
   /** Why the last attempt failed and when, until the person has read it or there is another call. */
-  problem: { person: string; problem: Problem; beside: string | undefined; since: number } | undefined;
+  problem: { contact: string; problem: Problem; beside: string | undefined; since: number } | undefined;
   /** Calls that ended here, and when the server knew it. What it said before still shows them. */
   private over = new Map<string, number>();
   /** The last call of this window did not work. Otherwise its person hung up. */
@@ -62,22 +62,26 @@ export class Phone {
   /** A call that rings for this person, or that another window holds. */
   other({ call, asked }: Home): Ring | undefined {
     if (!call || this.held || call.page === page || asked < (this.over.get(call.id) ?? 0)) return undefined;
-    return call.answered || call.id !== this.expired ? call : undefined;
+    return call.rings && call.id === this.expired ? undefined : call;
   }
 
-  /** The three that follow must run in a click handler. */
-  async dial(person: string): Promise<void> {
+  /**
+   * The three that follow must run in a click handler. In a group that is in a call already this comes in, and with the
+   * ID of that call it never begins another one.
+   */
+  async dial({ id, members }: Pick<Contact, "id" | "members">, call?: string): Promise<void> {
     if (this.busy()) return;
-    const held = this.hold(person);
+    const held = this.hold(id);
     // Nobody rings who cannot be heard.
     if (!(await held.microphone)) return this.fail(held, "microphone");
     if (this.held !== held) return;
-    const ring = await ask<Ring | null>(this.device, "/api/calls", { account: person, page, attempt: held.attempt });
+    const whom = members ? { room: id, call } : { account: id };
+    const ring = await ask<Ring | null>(this.device, "/api/calls", { ...whom, page, attempt: held.attempt });
     if (this.held !== held) {
       if (ring !== null && typeof ring === "object") void this.end(ring, false, held.attempt);
       return;
     }
-    if (ring === null) return this.drop(); // busy, the conversation says so
+    if (ring === null) return this.drop(); // busy or over, the conversation says so
     if (typeof ring === "string") return this.fail(held, ring === "refused" ? "elsewhere" : "server");
     held.id = ring.id;
     held.answered = ring.answered;
@@ -88,7 +92,7 @@ export class Phone {
 
   async answer(ring: Ring): Promise<void> {
     if (this.busy()) return;
-    const held = this.hold(ring.person, ring.id);
+    const held = this.hold(ring.contact, ring.id);
     // At once: the browser's question about the microphone can outlast the ringing.
     const answer = await ask(this.device, `/api/calls/${ring.id}/answer`, { page, attempt: held.attempt });
     if (this.held !== held) return;
@@ -102,12 +106,12 @@ export class Phone {
   /** Brings the call into this window. */
   async take(ring: Ring): Promise<void> {
     if (this.busy()) return;
-    return this.join(this.hold(ring.person, ring.id, ring.page));
+    return this.join(this.hold(ring.contact, ring.id, ring.page));
   }
 
   /** Compares the call in this window with what the server says now. */
-  follow({ call, lastCall, asked }: Home): void {
-    const rings = call?.incoming && !call.answered ? call.id : undefined;
+  follow({ me, call, lastCall, asked }: Home): void {
+    const rings = call?.rings ? call.id : undefined;
     if (rings !== this.ringing?.id) {
       clearTimeout(this.ringing?.timer);
       this.ringing = rings === undefined ? undefined : {
@@ -127,8 +131,9 @@ export class Phone {
       this.asked = asked;
       this.trust(asked);
       if (call && call.id === held?.id) {
-        const { show, presenter, person } = call;
-        held.call.follow(show, !presenter ? undefined : presenter === person ? "other" : call.page === page ? "me" : undefined);
+        const { show, presenter, people } = call;
+        const others = people?.filter(({ id }) => id !== me.id);
+        held.call.follow(show, !presenter ? undefined : presenter !== me.id ? "other" : call.page === page ? "me" : undefined, others);
       }
     }
     // The server gave this window a call, but the answer got lost, and perhaps the person hung up before.
@@ -142,7 +147,7 @@ export class Phone {
     // Without a call the server either knows how this one ended, or it was started anew and forgot it.
     const broke = !call && (lastCall?.id === held.id ? lastCall!.interrupted && lastCall!.page === page : held.answered);
     if (broke) this.explain(held, "network", asked);
-    else this.drop(); // somebody hung up, another window took it, or there is a new call
+    else this.drop(); // it is over, another window took it, or there is a new call
   }
 
   /** A word of the server. "alive" also says that nothing changed, unless this window still has to ask what did. */
@@ -203,14 +208,14 @@ export class Phone {
 
   private busy = () => this.held !== undefined;
 
-  private hold(person: string, id?: string, from?: string): Held {
+  private hold(contact: string, id?: string, from?: string): Held {
     const call = new Call(this.changed, (elsewhere) => {
       if (elsewhere) void this.displaced(held);
       else this.fail(held, "network");
     }, {
       take: async (to, from) => {
         const asked = performance.now();
-        const answer = await ask(this.device, `/api/calls/${held.id}/show`, { page, from, to });
+        const answer = await ask(this.device, `/api/calls/${held.id}/show`, { page, from, to, attempt: held.attempt });
         // Unless a home was faster: that one knows at least as much as this answer.
         if (typeof answer !== "string" && call.latest === from) {
           held.turn = this.news = performance.now();
@@ -219,9 +224,9 @@ export class Phone {
         void this.refresh();
         return typeof answer !== "string" ? "mine" : answer === "refused" ? "taken" : "unknown";
       },
-      giveBack: (from) => void this.insist(`/api/calls/${held.id}/show`, { page, from }, () => this.held === held),
+      giveBack: (from) => void this.insist(`/api/calls/${held.id}/show`, { page, from, attempt: held.attempt }, () => this.held === held),
     });
-    const held: Held = { person, attempt: ++this.attempts, beside: this.beside, id, from, known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
+    const held: Held = { contact, attempt: ++this.attempts, beside: this.beside, id, from, known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
     this.held = held;
     this.problem = undefined;
     this.changed();
@@ -247,11 +252,11 @@ export class Phone {
     }
     const joined = await held.call.join(access.grant);
     if (this.held !== held || joined === "stopped") return;
-    if (joined !== "joined") return this.fail(held, joined === "media" ? "media" : "network");
-    // The way in can have taken long. Nobody may hear a window that lost the call meanwhile.
+    // The way in can have taken long. A window that lost the call meanwhile does not get in, and nobody may hear it.
     const still = await this.access(held);
     if (this.held !== held) return;
     if (still === "refused") return this.refused(held);
+    if (joined !== "joined") return this.fail(held, joined === "media" ? "media" : "network");
     if (typeof still === "string") return this.fail(held, "server");
     if (!(await held.call.speak(held.muted))) this.fail(held, "network");
   }
@@ -270,7 +275,7 @@ export class Phone {
 
   /**
    * LiveKit keeps the window of a browser that came in last. That can be one that lost the call meanwhile, so the
-   * server decides whether this one comes in again.
+   * server decides whether this one comes in again. From the call of a group the server itself throws a window out.
    */
   private async displaced(held: Held): Promise<void> {
     if (this.held !== held) return;
@@ -281,7 +286,7 @@ export class Phone {
     if (this.held !== held) return;
     if (access === "refused") return this.refused(held);
     if (typeof access === "string") return this.fail(held, "server");
-    const again = this.hold(held.person, held.id);
+    const again = this.hold(held.contact, held.id);
     again.muted = view.phase === "live" ? view.muted : held.muted;
     again.answered = true;
     this.confirm(again);
@@ -299,7 +304,7 @@ export class Phone {
     held.deadline = window.setTimeout(() => this.fail(held, "server"), longestRing);
   }
 
-  /** A call that does not work ends for both, so nobody waits for nothing. */
+  /** Whoever cannot be in the call leaves it, so nobody waits for nothing. */
   private fail(held: Held, problem: Problem): void {
     if (this.held !== held) return;
     this.failed = true;
@@ -307,9 +312,9 @@ export class Phone {
     void (held.id ? this.end({ id: held.id }, true, held.attempt) : this.refresh());
   }
 
-  private explain({ person, beside }: Held, problem: Problem, since = performance.now()): void {
+  private explain({ contact, beside }: Held, problem: Problem, since = performance.now()): void {
     this.drop();
-    this.problem = { person, problem, beside, since };
+    this.problem = { contact, problem, beside, since };
     this.changed();
   }
 

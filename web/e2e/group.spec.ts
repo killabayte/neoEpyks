@@ -1,17 +1,7 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
-import { button, contact, enter, everybodyLeaves, field, invite, look, messages, write } from "./people";
+import { expect, test, type Page } from "@playwright/test";
+import { button, contact, enter, everybodyLeaves, field, invite, look, messages, three, write } from "./people";
 
 test.afterEach(everybodyLeaves);
-
-/** Three people of whom none has written yet, their names, and a name for their group. */
-async function three(browser: Browser): Promise<[pages: [Page, Page, Page], names: [string, string, string], family: string]> {
-  const tag = Math.random().toString(36).slice(2, 8);
-  const names = ["Papa", "Mama", "Brother"].map((name) => `${name} ${tag}`) as [string, string, string];
-  const pages = [];
-  for (const name of names) pages.push(await enter(browser, invite(), name));
-  for (const page of pages) await look(page);
-  return [pages as [Page, Page, Page], names, `Family ${tag}`];
-}
 
 const box = (page: Page, name: string) => page.getByRole("checkbox", { name, exact: true });
 /** How often a group stands in the contacts. */
@@ -30,7 +20,6 @@ test("a group reads one history, and nobody else learns of it", async ({ browser
   await begin(papa, family, names.slice(1));
   await expect(papa.getByRole("heading", { name: family })).toBeVisible();
   for (const name of names) await expect(papa.locator(".peer")).toContainText(name);
-  await expect(button(papa, "Call")).toHaveCount(0);
 
   await write(papa, "Is the table ready?");
   await write(papa, "I will call soon.");

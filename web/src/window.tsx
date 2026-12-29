@@ -116,20 +116,22 @@ function Window({ home, refresh, missed }: {
 
   const { held, problem } = phone;
   const other = phone.other(home);
-  const nameOf = (id: string) => people.find((person) => person.id === id)?.name ?? "";
-  const caller = other?.incoming && !other.answered ? nameOf(other.person) : undefined;
+  const contactOf = (id: string): Contact => people.find((person) => person.id === id) ?? { id, name: "", unread: 0 };
+  // Whoever calls a group need not be among the contacts any more.
+  const from = other?.rings ? contactOf(other.contact) : undefined;
+  const caller = from && (from.members?.find(({ id }) => id === other!.caller) ?? from);
   const calling = held?.call.view.phase === "calling";
   useEffect(() => {
-    if (caller !== undefined) return ring("incoming");
+    if (caller) return ring("incoming");
     if (calling) return ring("outgoing");
     return;
-  }, [caller, calling]);
+  }, [caller?.id, calling]);
 
   // What is read at once never gets there.
   const unread = people.reduce((sum, person) => sum + person.unread, 0);
-  const title = caller !== undefined ? t.callingYou(caller) : unread ? `(${unread}) neoEpyks` : "neoEpyks";
+  const title = caller ? t.callingYou(caller.name) : unread ? `(${unread}) neoEpyks` : "neoEpyks";
   useEffect(() => {
-    const timer = setTimeout(() => (document.title = title), caller === undefined && unread ? 1000 : 0);
+    const timer = setTimeout(() => (document.title = title), !caller && unread ? 1000 : 0);
     return () => clearTimeout(timer);
   }, [title]);
   useEffect(() => () => void (document.title = "neoEpyks"), []);
@@ -158,12 +160,12 @@ function Window({ home, refresh, missed }: {
   };
 
   // A call fills the window and leads to the conversation, where its line stands afterwards.
-  if (held) return <Screen call={held.call} contact={{ id: held.person, name: nameOf(held.person) }} me={me} hangUp={() => phone.hangUp()} />;
-  if (other && caller !== undefined) {
+  if (held) return <Screen call={held.call} contact={contactOf(held.contact)} me={me} hangUp={() => phone.hangUp()} />;
+  if (other && from && caller) {
     return (
-      <Ringing contact={{ id: other.person, name: caller }} me={me} status={t.incoming}>
+      <Ringing contact={from} caller={from.members && caller} me={me} status={t.incoming}>
         <Answer act={() => {
-          choose(other.person);
+          choose(other.contact);
           void phone.answer(other);
         }} />
         <HangUp label={t.decline} act={() => {
@@ -175,14 +177,14 @@ function Window({ home, refresh, missed }: {
   }
   if (problem) {
     const go = () => {
-      if (person?.id !== problem.person) choose(problem.person);
+      if (person?.id !== problem.contact) choose(problem.contact);
     };
     return (
       <ProblemPage
         problem={problem.problem}
         redial={() => {
           go();
-          void phone.dial(problem.person);
+          void phone.dial(contactOf(problem.contact));
         }}
         back={() => {
           go();
@@ -196,9 +198,9 @@ function Window({ home, refresh, missed }: {
       {!person && !creating && <OtherLanguage />}
       {other && (
         <header class="ongoing actions">
-          <p role="status">{t.inCall(nameOf(other.person))}</p>
+          <p role="status">{t.inCall(contactOf(other.contact).name)}</p>
           <Answer label={t.returnToCall} act={() => {
-            choose(other.person);
+            choose(other.contact);
             void phone.take(other);
           }} />
           <HangUp act={() => phone.end(other)} />
@@ -235,7 +237,7 @@ function Window({ home, refresh, missed }: {
         <NewGroup device={home.device} people={others} refresh={refresh} show={show} />
       ) : person ? (
         <Thread key={`${person.id} ${home.run}`} home={home} person={person} outbox={outbox} refresh={refresh} missed={missed}
-          call={() => phone.dial(person.id)} />
+          call={(running) => phone.dial(person, running)} />
       ) : (
         <section class="empty">
           <h1>{t.welcome(me.name)}</h1>

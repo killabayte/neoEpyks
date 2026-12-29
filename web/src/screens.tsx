@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { Call, Person, SharedScreen } from "./call";
-import type { Person as Account } from "./household";
+import type { Person as Account, Contact } from "./household";
 import { t } from "./texts";
 import { most, zoomable, type Zoom } from "./zoom";
 
-/** A call before both can speak. The person at the bottom is oneself. */
-export function Ringing({ contact, me, status, hint, children }: {
-  contact: Account;
+/** A call before anybody can speak. The person at the bottom is oneself. caller: who calls the group. */
+export function Ringing({ contact, caller, me, status, hint, children }: {
+  contact: Contact;
+  caller?: Account;
   me: Account;
   status: string;
   hint?: string;
@@ -16,13 +17,13 @@ export function Ringing({ contact, me, status, hint, children }: {
   return (
     <main class="call ringing direct">
       <header class="call-info">
-        <h1><bdi>{contact.name}</bdi></h1>
-        <p role="status">{status}</p>
+        <h1><bdi>{caller ? t.callingYou(caller.name) : contact.name}</bdi></h1>
+        <p role="status">{caller ? contact.name : status}</p>
       </header>
       <div class="stage">
-        <ul class="people" role="list"><Caller person={{ ...contact, me: false, speaking: false, muted: false }} account={contact} /></ul>
+        <ul class="people" role="list"><Caller person={{ id: contact.id, me: false, speaking: false, muted: false }} account={caller ?? contact} /></ul>
         <Dots />
-        <ul class="people" role="list"><Caller person={{ ...me, me: true, speaking: false, muted: false }} account={me} /></ul>
+        <ul class="people" role="list"><Caller person={{ id: me.id, me: true, speaking: false, muted: false }} account={me} /></ul>
       </div>
       {hint && <p class="notice"><Icon name="mic" />{hint}</p>}
       <footer class="actions">{children}</footer>
@@ -39,22 +40,26 @@ export function Answer({ label = t.answer, act }: { label?: string; act: () => v
 }
 
 /** The call that this window holds. */
-export function Screen({ call, hangUp, ...pair }: { call: Call; contact: Account; me: Account; hangUp: () => void }) {
+export function Screen({ call, hangUp, contact, me }: { call: Call; contact: Contact; me: Account; hangUp: () => void }) {
   const { view } = call;
+  const { members } = contact;
   switch (view.phase) {
     case "connecting":
-      return <Ringing {...pair} status={t.connecting} hint={t.allowMicrophone}><HangUp act={hangUp} /></Ringing>;
+      return <Ringing contact={contact} me={me} status={t.connecting} hint={t.allowMicrophone}><HangUp act={hangUp} /></Ringing>;
     case "calling":
-      return <Ringing {...pair} status={t.calling}><HangUp act={hangUp} /></Ringing>;
+      return <Ringing contact={contact} me={me} status={t.calling}><HangUp act={hangUp} /></Ringing>;
     case "live": {
       const { screen, myScreen, people } = view;
       const peer = people.find((person) => !person.me);
-      const waiting = !peer && !screen;
+      const waiting = !members && !peer && !screen;
       const canShow = myScreen === "off" || myScreen === "failed";
       const mic = view.muted ? t.unmute : t.mute;
+      const accountOf = ({ id, name = "", me: mine }: Person) =>
+        mine ? me : members ? members.find((member) => member.id === id) ?? { id, name } : { ...contact, name };
       const roster = (
-        <ul class={screen ? "roster" : "people"} role="list">
-          {people.map((person) => <Caller key={person.id} person={person} account={person.me ? pair.me : pair.contact} />)}
+        <ul class={screen ? "roster" : members ? "people gallery" : "people"} style={members && grid(people.length)} role="list"
+          aria-label={t.participants} tabIndex={screen && members ? 0 : undefined}>
+          {people.map((person) => <Caller key={person.id} person={person} account={accountOf(person)} small={!!members && !screen} />)}
         </ul>
       );
       return (
@@ -64,8 +69,8 @@ export function Screen({ call, hangUp, ...pair }: { call: Call; contact: Account
           <header class="call-info">
             {screen ? (
               <p class="source" role="status">{t.screenOf(screen.name)}</p>
-            ) : peer && (
-              <h1><bdi>{peer.name}</bdi></h1>
+            ) : (members || peer) && (
+              <h1><bdi>{members ? contact.name : peer!.name}</bdi></h1>
             )}
             <Clock since={view.since} />
             {myScreen === "failed" && <p role="status"><Icon name="info" />{t.screenFailed}</p>}
@@ -221,26 +226,40 @@ export function initials(name: string) {
 /** The colour belongs to the person, wherever they are shown. */
 export const tint = ({ id }: Account) => `tint-${id.charCodeAt(0) % 3}`;
 
+/** How many people of a group stand side by side and below each other, on a wide and on an upright screen. */
+function grid(people: number) {
+  const wide = people <= 3 ? people : people === 4 ? 2 : people <= 6 ? 3 : people <= 12 ? 4 : 5;
+  const tall = people <= 2 ? 1 : people <= 6 ? 2 : 3;
+  return { "--wide": wide, "--wide-rows": Math.ceil(people / wide), "--tall": tall, "--tall-rows": Math.ceil(people / tall) };
+}
+
 /** A group: the first three people in it. */
-export function Trio({ members }: { members: Account[] }) {
+export function Trio({ members, large }: { members: Account[]; large?: boolean }) {
   return (
-    <span class="portrait trio" aria-hidden="true">
+    <span class={large ? "avatar trio" : "portrait trio"} aria-hidden="true">
       {members.slice(0, 3).map((person) => <i key={person.id} class={tint(person)}>{Array.from(initials(person.name))[0]}</i>)}
     </span>
   );
 }
 
-/** In a call the ID of a person belongs to their device. */
-function Caller({ person, account }: { person: Person; account: Account }) {
+/** small: in a group a sign on the portrait has to be enough. */
+function Caller({ person: { me, speaking, muted, state }, account, small }: { person: Person; account: Account | Contact; small?: boolean }) {
+  const { name } = account;
+  const members = "members" in account && account.members;
+  const off = small && muted;
+  const icon = state === "rings" ? "phone" : state ? "network" : off ? "micOff" : speaking ? "voice" : undefined;
   return (
-    <li class={person.me ? "self" : undefined} aria-current={person.speaking || undefined}>
-      <div class={`avatar ${tint(account)}`} aria-hidden="true">
-        {initials(person.name)}
-        {person.speaking && <span class="voice"><Icon name="voice" /></span>}
-      </div>
+    <li class={me ? "self" : state} aria-current={speaking || undefined}>
+      {members ? <Trio members={members} large /> : (
+        <div class={`avatar ${tint(account)}`} aria-hidden="true">
+          {initials(name)}
+          {icon && <span class={off ? "voice off" : "voice"}><Icon name={icon} /></span>}
+        </div>
+      )}
       <div class="identity">
-        <p class="name"><bdi>{person.name}</bdi> {person.me && <span>({t.you})</span>}</p>
-        {person.muted && <p class="muted"><Icon name="micOff" /><span>{t.muted}</span></p>}
+        <p class="name"><bdi>{name}</bdi> {me && <span>({t.you})</span>}</p>
+        {state && <p class="state">{state === "rings" ? t.ringing : t.connecting}</p>}
+        {off ? <p class="spoken">{t.muted}</p> : muted && <p class="muted"><Icon name="micOff" /><span>{t.muted}</span></p>}
       </div>
     </li>
   );

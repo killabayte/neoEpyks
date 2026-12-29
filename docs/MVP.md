@@ -9,8 +9,8 @@ Decided on 27 December 2026. [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) v1.1 stays the
 | In the MVP | After it |
 | --- | --- |
 | An invitation link, a name, a browser that is remembered, a list of people | Phone numbers, passwords and a public directory never come |
-| Direct text conversations with ordered history, also for someone who is offline | Group conversations ([issue 16](https://github.com/killabayte/neoEpyks/issues/16)), files, reactions, read receipts |
-| One-to-one voice calls: ring, answer, decline, cancel, mute, missed | Camera, group calls, a ring while the app is closed |
+| Direct text conversations with ordered history, also for someone who is offline | Files, reactions, read receipts. Group conversations were added right after the MVP ([issue 16](https://github.com/killabayte/neoEpyks/issues/16)) |
+| One-to-one voice calls: ring, answer, decline, cancel, mute, missed | Camera, a ring while the app is closed. Group calls were added right after the MVP ([issue 17](https://github.com/killabayte/neoEpyks/issues/17)) |
 | Screen sharing in either direction, one presenter at a time, with zoom and full screen. A browser without screen capture can only watch | A shared pointer, native apps |
 | Invite and revoke on the command line, backup and restore | Federation, agents |
 

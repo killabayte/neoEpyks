@@ -284,7 +284,7 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 }
 
 /* A group: three small portraits in the place of one */
-.portrait.trio { background: transparent; }
+.portrait.trio, .avatar.trio { background: transparent; }
 .trio i {
   position: absolute;
   display: grid;
@@ -322,6 +322,11 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 }
 
 .contacts > .hint { margin: 1rem 18px 0; }
+
+/* The call that runs in a group: who is in it, and the way in. */
+.thread > .ongoing { flex: none; justify-content: space-between; min-height: 60px; padding-inline: 18px; }
+.thread > .ongoing p { display: block; max-height: 2.8em; overflow-y: auto; }
+.thread:has(> .ongoing) .composer textarea { max-height: min(9.5rem, 22dvh); }
 
 /* On blue above the page or the list, on white beside it. */
 .language {
@@ -701,12 +706,60 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .direct .avatar { --size: clamp(48px, min(44cqw, 50cqh - 112px), 166px); }
 }
 
+/* The call of a group. grid() says how many stand side by side, and everybody gets a cell of the same size. */
+.voice.off { color: white; background: #b5162d; }
+.rings .avatar { outline: 2px dashed #c7ecfc; outline-offset: 2px; }
+.people.gallery {
+  --columns: var(--wide);
+  --rows: var(--wide-rows);
+  flex-flow: row wrap;
+  align-content: center;
+  max-width: 76rem;
+  height: 100%;
+  min-height: calc(76px * var(--rows));
+  gap: 0;
+  padding: 2px;
+}
+@media (orientation: portrait) {
+  .people.gallery { --columns: var(--tall); --rows: var(--tall-rows); }
+}
+.gallery li, .gallery li:only-child {
+  container-type: size;
+  width: calc((100% - 1px) / var(--columns));
+  height: calc((100% - 1px) / var(--rows));
+  justify-content: center;
+  padding: 6px;
+  gap: 6px;
+}
+.people.gallery .avatar { --size: min(180px, 85cqw, 100cqh - 48px); }
+.gallery .identity { flex: none; width: 100%; height: 40px; }
+.gallery .name, .gallery .state {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: clamp(.85rem, 10cqw, 1.2rem);
+  line-height: 1.15;
+}
+.gallery .state { font-size: .79rem; color: #c7ecfc; }
+.gallery .self .name { display: flex; justify-content: center; gap: .3em; }
+.gallery .self bdi { overflow: hidden; text-overflow: ellipsis; }
+@container (height < 90px) {
+  .people.gallery .avatar { --size: min(80cqw, 100cqh - 26px); }
+  .gallery .identity { height: 19px; }
+  .gallery .name { font-size: .85rem; }
+  .gallery .state { font-size: .73rem; }
+  .gallery li:has(.state) .identity { height: 30px; }
+  .people.gallery li:has(.state) .avatar { --size: min(80cqw, 100cqh - 37px); }
+  .gallery .voice { width: 16px; }
+}
+
 /* Shared screen. The frame owns the entire middle row, even when enlarged. */
 .viewer {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: "info info info" "document document document" "tools actions roster";
+  grid-template:
+    "info roster roster" auto
+    "document document document" minmax(0, 1fr)
+    "tools actions ." auto / minmax(0, 1fr) auto minmax(0, 1fr);
 }
 
 .document {
@@ -749,8 +802,10 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   display: flex;
   flex-direction: column;
   justify-content: safe center;
+  min-width: 0;
   min-height: 56px;
-  padding: 4px 72px 4px 16px;
+  max-height: 88px;
+  padding: 4px 8px 4px 16px;
   line-height: 1.25;
   overflow: auto;
 }
@@ -768,18 +823,24 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   align-items: center;
   justify-content: safe end;
   gap: 1.25rem;
-  padding: 6px 18px;
+  min-width: 0;
+  min-height: 0;
+  margin-right: 68px;
+  padding: 9px 18px;
   overflow: auto;
   font-size: .95rem;
 }
+.roster:focus-visible { outline-offset: -3px !important; }
 
 .roster li {
   position: relative;
   display: flex;
+  flex: none;
   align-items: center;
-  min-width: 0;
   gap: .75rem;
 }
+.roster .identity { max-width: 9rem; }
+.roster .state { font-size: .78rem; color: #c7ecfc; }
 .roster .avatar { --size: 36px; font-size: .95rem; font-weight: 400; }
 .roster .name, .source { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .roster .voice, .roster .muted { width: 16px; inset: auto auto -5px 25px; transform: none; }
@@ -792,56 +853,52 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   overflow: hidden;
 }
 
-@media (max-width: 800px), (max-height: 490px) {
-  .roster .name { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
-  .roster li { flex: none; gap: 0; }
-  .roster { gap: 14px; padding: 6px 10px; }
+@media (max-width: 800px), (max-height: 530px) {
+  .roster :is(.name, .state) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .roster li { gap: 0; }
+  .roster { gap: 12px; padding: 8px; }
   .roster .avatar { --size: 32px; font-size: .85rem; }
   .roster .voice, .roster .muted { left: 22px; bottom: -6px; }
   .viewer button { --disc: 40px; }
 }
 
+/* On an upright phone the people stand below the page. */
 @media (max-width: 620px) {
   .viewer {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas: "info roster" "document document" "tools actions";
+    grid-template:
+      "info tools full" auto
+      "document document document" minmax(0, 1fr)
+      "roster roster roster" auto
+      "actions actions actions" auto / minmax(0, 1fr) auto 48px;
   }
-  .viewer .call-info { font-size: .94rem; padding: 4px 0 4px 10px; max-height: 88px; }
-  .viewer .call-info:has(time + p) time { display: none; }
-  .viewer .full { right: max(4px, env(safe-area-inset-right)); }
-  .roster { margin-right: 56px; }
-  .tools { padding-left: 4px; gap: clamp(0px, 1vw, 6px); }
-  .viewer .actions { justify-content: end; padding: 5px 4px 5px 0; gap: 1vw; }
+  .viewer .call-info { font-size: .88rem; padding: 4px 6px; min-height: 48px; }
+  .viewer .full { grid-area: full; position: static; place-self: center; }
+  .viewer .tools { gap: 0; padding: 0; }
+  .roster { margin: 0; justify-content: safe center; }
+  .viewer .actions { padding: 2px 0 6px; }
 }
 
-@media (max-width: 620px) and (max-height: 600px) and (orientation: portrait) {
-  .viewer .call-info { min-height: 48px; padding-block: 2px; }
-  .viewer .full { top: env(safe-area-inset-top); }
-  .viewer .actions { padding-block: 0; }
-}
-
-/* With the controls at the side there is no obstruction at either edge of the page. */
+/* On a lying one they stand to the left, and the controls to the right. */
 @media (orientation: landscape) and (max-height: 530px) {
   .viewer {
-    grid-template-columns: minmax(0, 1fr) 54px 54px;
-    grid-template-rows: 52px 52px minmax(0, 1fr) auto auto;
-    grid-template-areas: "document whole full" "document smaller larger"
-                         "document info info" "document roster roster" "document actions actions";
+    grid-template:
+      "roster document whole full" 48px
+      "roster document smaller larger" 48px
+      "roster document info info" minmax(0, 1fr)
+      "roster document actions actions" 96px / 56px minmax(0, 1fr) 52px 52px;
   }
+  .viewer .full, .tools button { position: static; place-self: center; }
+  .viewer .full { grid-area: full; }
   .viewer .tools { display: contents; }
-  .tools button { place-self: center; }
-  .viewer .full { grid-area: full; position: static; place-self: center; }
   .tools .step { grid-area: smaller; }
   .tools .enlarge { grid-area: larger; }
   .tools .whole { grid-area: whole; }
   .viewer .call-info { text-align: center; font-size: .85rem; padding: 2px; min-height: 0; max-height: none; }
   .viewer .call-info p:not(.source) .icon { display: none; }
   .viewer .source { white-space: normal; max-height: 2.5em; }
-  .roster { margin: 0; justify-content: safe center; padding-block: 7px; }
-  .viewer .actions { justify-content: center; gap: 6px; padding: 2px 0 4px; }
-  /* A browser that can only watch has two buttons here. */
-  .viewer:has(> .actions > :nth-child(3)) { grid-template-columns: minmax(0, 1fr) 72px 72px; }
-  .viewer .actions:has(> :nth-child(3)) { gap: 0; }
+  .roster { flex-direction: column; margin: 0; justify-content: safe center; }
+  .viewer .actions { display: grid; grid-template-columns: repeat(2, 48px); gap: 0; padding: 0; }
+  .viewer .leave { grid-column: 2; }
 }
 
 @media (forced-colors: active) {

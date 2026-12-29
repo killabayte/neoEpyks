@@ -76,13 +76,26 @@ func (p people) asDevice(next func(http.ResponseWriter, *http.Request, store.Ses
 	})
 }
 
+// entry is one of the contacts, and what happens there now.
+type entry struct {
+	store.Contact
+	Call *running `json:"call,omitempty"` // of a group
+}
+
 func (p people) home(w http.ResponseWriter, r *http.Request, me store.Session) {
 	contacts, err := p.store.Contacts(me.ID)
 	if cookie, _ := r.Cookie(sessionCookie); err == nil {
 		remember(w, cookie.Value)
 	}
 	call, last := p.calls.current(me)
-	answer(w, map[string]any{"run": p.run, "me": me.Person, "device": me.Device, "people": contacts, "call": call, "lastCall": last}, err)
+	entries := make([]entry, len(contacts))
+	for i, contact := range contacts {
+		entries[i].Contact = contact
+		if contact.Members != nil {
+			entries[i].Call = p.calls.running(contact.Room)
+		}
+	}
+	answer(w, map[string]any{"run": p.run, "me": me.Person, "device": me.Device, "people": entries, "call": call, "lastCall": last}, err)
 }
 
 // remember keeps the browser signed in for as long as browsers allow, counted from the last visit.

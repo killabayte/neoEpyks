@@ -4,7 +4,7 @@ import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type WebSocketRoute } from "@playwright/test";
-import { db, keys, livekit, site, stun } from "../playwright.config";
+import { db, documentTitle, keys, livekit, site, stun } from "../playwright.config";
 
 /** Runs a command of the operator. */
 export const neod = (...args: string[]) => execFileSync("../.bin/neod", args, { encoding: "utf8" }).trim();
@@ -203,6 +203,37 @@ export async function pair(browser: Browser, options?: BrowserContextOptions): P
   return both;
 }
 
+/** Three people of whom none has written yet, their names, and a name for their group. */
+export async function three(browser: Browser): Promise<[pages: [Page, Page, Page], names: [string, string, string], family: string]> {
+  const tag = Math.random().toString(36).slice(2, 8);
+  const names = ["Papa", "Mama", "Brother"].map((name) => `${name} ${tag}`) as [string, string, string];
+  const pages = [];
+  for (const name of names) pages.push(await enter(browser, invite(), name));
+  for (const page of pages) await look(page);
+  return [pages as [Page, Page, Page], names, `Family ${tag}`];
+}
+
+const passage =
+  "On 14 March the heating was switched off for 36 hours. Flat 27 paid 1,848.60, invoice KX-70915-B. " +
+  "Дедушка читает: счёт № 4096 от 12 июля, сумма 1 235,40, оплатить до 30 сентября. ";
+
+/** Opens a page of 14-point text next to the call, as another tab of the same browser. */
+export async function openDocument(owner: Page): Promise<Page> {
+  const page = await owner.context().newPage();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.setContent(`<title>${documentTitle}</title><p style="font: 14pt/1.5 serif">${passage.repeat(20)}</p>`);
+  return page;
+}
+
+/** Chrome brings the chosen tab to the front, so the owner comes back to the call before showing again. */
+export async function show(owner: Page): Promise<void> {
+  await owner.bringToFront();
+  await button(owner, "Show my screen").click();
+}
+
+/** The document of somebody, on the page of somebody else. */
+export const screen = (page: Page, of = "Alice") => page.getByLabel(new RegExp(`^${of} \\w+’s screen$`));
+
 /** The state of every microphone that the page opened. */
 export const microphones = (page: Page): Promise<string[]> =>
   page.evaluate(() => (window as any).microphones.map(({ readyState }: MediaStreamTrack) => readyState));
@@ -222,6 +253,23 @@ export async function heard(page: Page): Promise<number> {
   const before = await energy();
   await page.waitForTimeout(2000);
   return (await energy()) - before;
+}
+
+/** From how many others sound arrives within two seconds. */
+export async function voices(page: Page): Promise<number> {
+  const energies = () =>
+    page.evaluate(async () => {
+      const all: Record<string, number> = {};
+      for (const [i, connection] of ((window as any).connections as RTCPeerConnection[]).entries()) {
+        for (const report of (await connection.getStats()).values()) {
+          if (report.type === "inbound-rtp" && report.kind === "audio") all[`${i} ${report.ssrc}`] = report.totalAudioEnergy ?? 0;
+        }
+      }
+      return all;
+    });
+  const before = await energies();
+  await page.waitForTimeout(2000);
+  return Object.entries(await energies()).filter(([id, energy]) => energy - (before[id] ?? 0) > 0.0001).length;
 }
 
 /** Tests in one worker share the browser: a forgotten document would be offered to the next test. */

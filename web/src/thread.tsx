@@ -14,7 +14,8 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
   outbox: Outbox;
   refresh: () => Promise<void>;
   missed: { current: boolean };
-  call: () => void;
+  /** Calls, or comes into the call that runs. */
+  call: (running?: string) => void;
 }) {
   const { room } = person;
   const { device, me } = home;
@@ -84,13 +85,14 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
   };
   const line = (event: Event, i: number) => {
     const mine = event.from === me.id;
-    if (event.call) return <CallLine event={event} mine={mine} />;
+    if (event.call) return <CallLine event={event} mine={mine} group={person.members !== undefined} />;
     if (mine || !person.members) return <Bubble message={event} person={mine ? undefined : person} />;
     // Several messages in a row carry one portrait and one name.
     const before = events[i - 1];
     const next = before && !before.call && before.from === event.from && dayOf(before.at) === dayOf(event.at);
     return <Bubble message={event} person={person.members.find(({ id }) => id === event.from)} run={next ? "next" : "first"} />;
   };
+  const running = person.members && person.call;
   const names = person.members?.filter(({ id }) => id !== me.id).concat(me).map(({ name }) => name).join(", ");
 
   return (
@@ -106,8 +108,14 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
             </summary>
           </details>
         ) : <h1><bdi>{person.name}</bdi></h1>}
-        {!home.call && !person.members && <Answer label={t.call} act={call} />}
+        {!home.call && !running && <Answer label={t.call} act={() => call()} />}
       </header>
+      {running && (
+        <div class="ongoing actions">
+          <p role="status">{t.talking(running.people.map((id) => person.members.find((one) => one.id === id)?.name).join(", "))}</p>
+          {!home.call && !running.people.includes(me.id) && <Answer label={t.joinCall} act={() => call(running.id)} />}
+        </div>
+      )}
       <div class="history" tabIndex={0} role="region" aria-label={t.history} ref={list} onScroll={see}>
         <ol role="list">
           {failed && <li class="notice"><Icon name="network" />{t.noHistory}<button onClick={refresh}>{t.retry}</button></li>}
@@ -134,15 +142,15 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
   );
 }
 
-/** What became of a call. mine: this person was the caller. */
-function CallLine({ event, mine }: { event: Event; mine: boolean }) {
+/** What became of a call. mine: this person was the caller. In a group the line does not say who was in it, and is the same for everybody. */
+function CallLine({ event, mine, group }: { event: Event; mine: boolean; group: boolean }) {
   const { seconds = 0 } = event;
   const call = event.call!;
-  const missed = !mine && call !== "ended" && call !== "declined";
+  const missed = !group && !mine && call !== "ended" && call !== "declined";
   const text = missed ? t.missedCall : {
     ended: t.callLasted(Math.floor(seconds / 60), seconds % 60),
     declined: t.declined,
-    cancelled: t.youCancelled,
+    cancelled: group ? t.cancelled : t.youCancelled,
     missed: t.noAnswer,
     busy: t.busy,
   }[call];
