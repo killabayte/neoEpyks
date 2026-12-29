@@ -602,14 +602,17 @@ func TestASideThatNeverJoinsEndsTheCall(t *testing.T) {
 func TestWindows(t *testing.T) {
 	h := newHousehold(t, "a1", "b2")
 	view, _ := h.call("a1", "b2")
+	attempts := map[string]int{} // of each window, one more whenever its person presses a button
 	in := func(want int, what, page, from string) {
 		t.Helper()
-		if code := h.ask("a1", "POST", "/api/calls/"+view.ID+"/"+what, map[string]any{"page": page, "from": from}, nil); code != want {
+		body := map[string]any{"page": page, "from": from, "attempt": attempts[page]}
+		if code := h.ask("a1", "POST", "/api/calls/"+view.ID+"/"+what, body, nil); code != want {
 			t.Fatalf("%s: %d", what, code)
 		}
 	}
 	fail := func(page, from string) {
-		h.ask("a1", "POST", "/api/calls/"+view.ID+"/end", map[string]any{"page": page, "from": from, "failed": true}, nil)
+		body := map[string]any{"page": page, "from": from, "attempt": attempts[page], "failed": true}
+		h.ask("a1", "POST", "/api/calls/"+view.ID+"/end", body, nil)
 	}
 	first := pageOf("a1")
 	second := h.open("a1", pageOf("ff"))
@@ -617,6 +620,7 @@ func TestWindows(t *testing.T) {
 	listen(second)
 	for _, ringing := range []bool{true, false} {
 		in(200, "join", first, "")
+		attempts[pageOf("ff")]++
 		in(404, "join", pageOf("ff"), "")
 		in(404, "join", pageOf("ff"), pageOf("ee"))
 		before := h.place("a1")
@@ -626,10 +630,13 @@ func TestWindows(t *testing.T) {
 		in(404, "join", first, before)
 		in(200, "end", first, "")
 		fail(first, before)
-		fail(first, h.place("a1")) // it could not take it back, and the other one is open
+		attempts[first]++
+		fail(first, h.place("a1"))            // it could not take it back, and the other one is open
+		in(404, "join", first, h.place("a1")) // the request was only slow, and nobody waits for it any more
 		if seen := h.current("a1"); seen == nil || seen.Page != pageOf("ff") || seen.Answered == ringing {
 			t.Errorf("a1 sees %+v", seen)
 		}
+		attempts[first]++
 		in(200, "join", first, h.place("a1"))
 		h.act("b2", view.ID, "answer")
 	}

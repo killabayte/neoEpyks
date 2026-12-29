@@ -21,6 +21,14 @@ const names = (page: Page) => people(page).locator(".name bdi");
 /** The people who are really there, without those who are on their way or have not answered. */
 const there = (page: Page) => page.locator("main:not(.ringing) :is(.people, .roster) > li:not(.rings, .connecting)");
 
+/** Holds up an answer of the server until it opens. */
+function gate() {
+  let open = () => {}, reach = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  const reached = new Promise<void>((resolve) => (reach = resolve));
+  return { reached, open, passes: () => (reach(), opened) };
+}
+
 test("three people talk, and come and go while one of them presents", async ({ browser }) => {
   const [[papa, mama, brother], [Papa, Mama, Brother], group] = await family(browser);
   await button(papa, "Call").click();
@@ -179,11 +187,11 @@ test("whoever comes in and hangs up at once has not answered", async ({ browser 
   await expect(messages(papa).last()).toContainText("No answer");
 });
 
-// The caller, and a second window that wants the call while it still rings. Before the server's word about the place of this
-// window arrives, a home says that somebody answered. The page looks at that home either before the word or just after it.
+// The caller, and a second window that wants the call while it still rings. Somebody answers while the server's word about the
+// place of this window is on its way. A home tells of the answer, and the page looks at it before that word or after it.
 for (const [who, path] of [["the caller", "**/api/calls"], ["another window", "**/join"]] as const) {
-  for (const pause of [0, 200]) {
-    test(`${who} hears of an answer before it hears of its place, ${pause} ms`, async ({ browser }) => {
+  for (const first of ["the home", "the word"]) {
+    test(`${who} hears of an answer, ${first} comes first`, async ({ browser }) => {
       const [[papa, mama], , group] = await family(browser);
       let window = papa;
       if (who === "another window") {
@@ -193,32 +201,60 @@ for (const [who, path] of [["the caller", "**/api/calls"], ["another window", "*
         await window.goto("/");
         await contact(window, group).click();
       }
-      let release = () => {};
-      const late = new Promise<void>((resolve) => (release = resolve));
-      let decided = () => {};
-      const decision = new Promise<void>((resolve) => (decided = resolve));
-      let released = false;
+      const [word, home] = [gate(), gate()];
       await window.route(path, async (route) => {
         const response = await route.fetch();
-        decided();
-        if (!released) await late;
+        await word.passes();
         await route.fulfill({ response });
       });
-      await window.route("**/api/home", (route) => released ? new Promise(() => {}) : route.continue()); // then nothing puts it right
-      const news = window.waitForResponse(async (response) => response.url().endsWith("/api/home")
-        && (await response.json()).call?.answered);
+      let told = false;
+      await window.route("**/api/home", async (route) => {
+        if (told) return new Promise(() => {}); // nothing puts it right later
+        const response = await route.fetch();
+        if ((await response.json()).call?.answered) {
+          told = true;
+          await home.passes();
+        }
+        await route.fulfill({ response });
+      });
       await button(window, who === "the caller" ? "Call" : "Return to the call").click();
-      await decision;
+      await word.reached;
       await button(mama, "Answer").click();
-      await news;
-      await window.waitForTimeout(pause);
-      released = true;
-      release();
+      await home.reached;
+      const order = first === "the home" ? [home, word] : [word, home];
+      order[0]!.open();
+      await window.waitForTimeout(300); // for the page to look at it
+      order[1]!.open();
       await expect(there(window)).toHaveCount(2);
       await expect.poll(() => voices(window)).toBe(1);
     });
   }
 }
+
+test("a home from before somebody came in does not undo what they found there", async ({ browser }) => {
+  const [[papa, mama, brother]] = await family(browser);
+  const home = gate();
+  let told = false;
+  await brother.route("**/api/home", async (route) => {
+    if (told) return new Promise(() => {}); // nothing puts it right later
+    const response = await route.fetch();
+    if ((await response.json()).call) {
+      told = true;
+      await home.passes();
+    }
+    await route.fulfill({ response });
+  });
+  await button(papa, "Call").click();
+  await home.reached; // it still rings for two, and he does not know it yet
+  await button(mama, "Answer").click();
+  await expect(there(papa)).toHaveCount(2);
+  await button(brother, "Call").click();
+  await expect(there(brother)).toHaveCount(3);
+  home.open();
+  await brother.waitForTimeout(300);
+  await expect(there(brother)).toHaveCount(3);
+  await expect.poll(() => voices(brother)).toBe(2);
+});
 
 test("an old answer of the server does not bring back who has left", async ({ browser }) => {
   const [[papa, mama, brother], [Papa, Mama, Brother]] = await family(browser);

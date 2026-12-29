@@ -91,6 +91,12 @@ func (s *side) tries(page string, attempt int) {
 	s.tried[page] = max(s.tried[page], attempt)
 }
 
+// spent tells that a window had a place in this attempt already, or gave it up. It gets no new one for it.
+func (s *side) spent(page string, attempt int) bool {
+	last, ok := s.tried[page]
+	return ok && attempt <= last
+}
+
 // participant is the name of a window in the LiveKit room. In a group nobody has the same one twice: whoever left may not
 // come back with an old grant, and to throw out the one who left must not hit the one who came again.
 func (c *call) participant(s *side) string {
@@ -512,10 +518,7 @@ func (p people) start(c *call, me store.Session, asks windows, wanted string) (*
 
 // lets tells whether a window may take the place of its person: nobody has it, or the same window in an earlier attempt.
 func (s *side) lets(me store.Session, page string, attempt int) bool {
-	if last, ok := s.tried[page]; ok && attempt <= last {
-		return false
-	}
-	return s.state != in || s.device.Device == me.Device && s.page == page
+	return !s.spent(page, attempt) && (s.state != in || s.device.Device == me.Device && s.page == page)
 }
 
 // answerCall lets the first device win. The same window may repeat the request.
@@ -560,7 +563,8 @@ func (p people) inCall(w http.ResponseWriter, r *http.Request, me store.Session,
 	}
 	p.lock()
 	c, my, err := p.calls.find(r.PathValue("call"), me)
-	if err == nil && !body.know(my) {
+	has := err == nil && my.page == body.Page && my.attempt == body.Attempt // and asks once more
+	if err == nil && (!body.know(my) || !has && my.spent(body.Page, body.Attempt)) {
 		err = errNoCall
 	}
 	var result any

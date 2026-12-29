@@ -21,6 +21,8 @@ interface Held {
   from?: string;
   /** The call runs already, and its person is not in it yet. */
   joins: boolean;
+  /** The place that the server named when it let this window in, together with who else was there. */
+  place?: string;
   /** What the server said last about this call. */
   ring?: Ring;
   since: number;
@@ -95,6 +97,7 @@ export class Phone {
     // A home can be faster than this answer. If it knows of this place, it knows more.
     const now = this.seen?.place === ring.place ? this.seen! : ring;
     held.id = now.id;
+    held.place = now.place;
     held.answered = now.answered;
     this.inform(held, now);
     this.confirm(held);
@@ -147,7 +150,9 @@ export class Phone {
     if (asked >= (held?.turn ?? 0)) {
       this.asked = asked;
       this.trust(asked);
-      if (call && call.id === held?.id) this.inform(held, call);
+      // A home from before this window came in knows less than the word that let it in.
+      const old = held?.place !== undefined && held.place !== call?.place && asked < held.known;
+      if (call && call.id === held?.id && !old) this.inform(held, call);
     }
     // The server gave this window a call, but the answer got lost, and perhaps the person hung up before.
     if (!held && call?.page === page && asked >= (this.over.get(call.id) ?? 0)) return void this.end(call, this.failed);
@@ -323,6 +328,7 @@ export class Phone {
     if (typeof access === "string") return this.fail(held, "server");
     const again = this.hold(held.contact, held.id);
     if (held.ring) this.inform(again, held.ring);
+    again.place = held.place;
     again.muted = view.phase === "live" ? view.muted : held.muted;
     again.answered = true;
     this.confirm(again);
