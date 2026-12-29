@@ -116,7 +116,7 @@ export async function enter(browser: Browser, link: string, name: string, option
         return super.createOscillator();
       }
     };
-  }, [17880, 17890, 17893].map((port) => `stun:${stun(port)}`));
+  }, [17880, 17890, 17893, 17896].map((port) => `stun:${stun(port)}`));
   const page = await context.newPage();
   await page.goto(link);
   if (link.includes("device")) await button(page, "Continue on this device").click();

@@ -154,6 +154,79 @@ test("after a failure of LiveKit a camera is on for everybody or for nobody", as
   }
 });
 
+test("whoever is not heard after a failure of LiveKit learns of it", async ({ browser }) => {
+  test.slow();
+  const home = household(18092, 17896);
+  let stopMedia = await home.startMedia();
+  const stop = await home.start();
+  let alice!: Page;
+  /** So many times LiveKit cannot publish her microphone. */
+  const refuse = (times: number) => alice.evaluate((times) => void ((window as any).refusals = times), times);
+  const fails = async (times: number) => {
+    await refuse(times);
+    await stopMedia();
+    await expect(reconnecting(alice)).toBeVisible();
+    stopMedia = await home.startMedia();
+  };
+  try {
+    alice = await enter(browser, home.invite(), "Alice");
+    const bob = await enter(browser, home.invite(), "Bob");
+    await alice.evaluate(() => {
+      const { addTransceiver } = RTCPeerConnection.prototype;
+      RTCPeerConnection.prototype.addTransceiver = function (track, options) {
+        if ((window as any).microphones.includes(track) && (window as any).refusals-- > 0) throw new Error("no microphone any more");
+        return addTransceiver.call(this, track, options);
+      };
+    });
+    await look(alice);
+    await contact(alice, "Bob").click();
+    await call(alice, bob);
+    await talk(alice, bob);
+
+    await fails(1);
+    await talk(alice, bob);
+    await expect(reconnecting(alice)).toHaveCount(0);
+    await expect(button(alice, "Mute")).toBeVisible();
+
+    await button(alice, "Mute").click();
+    await fails(1);
+    await talk(alice);
+    await expect(reconnecting(alice)).toHaveCount(0);
+    expect(await heard(bob)).toBeLessThan(0.0001);
+    await button(alice, "Unmute").click();
+    await talk(bob);
+
+    // She presses the button while the microphone is on its way back.
+    await button(alice, "Mute").click();
+    await alice.evaluate(() => {
+      const open = navigator.mediaDevices.getUserMedia;
+      const gate = new Promise((resolve) => ((window as any).open = resolve));
+      navigator.mediaDevices.getUserMedia = (options) => {
+        (window as any).waits = true;
+        return gate.then(() => open(options));
+      };
+    });
+    await fails(1);
+    await expect.poll(() => alice.evaluate(() => (window as any).waits), { timeout: 25_000 }).toBe(true);
+    await button(alice, "Unmute").click();
+    await alice.evaluate(() => (window as any).open());
+    await expect(button(alice, "Mute")).toBeVisible();
+    await talk(bob);
+    expect((await microphones(alice)).filter((state) => state === "live")).toHaveLength(1);
+
+    await fails(1000);
+    await expect(alice.getByRole("heading")).toHaveText("The call was interrupted", { timeout: 25_000 });
+    await expect.poll(() => microphones(alice)).not.toContain("live");
+    await refuse(0);
+    await button(alice, "Call again").click();
+    await button(bob, "Answer").click();
+    await talk(alice, bob);
+  } finally {
+    await stop();
+    await stopMedia();
+  }
+});
+
 test("a restart of neod ends the call, and one press begins the next", async ({ browser }) => {
   test.slow();
   const home = household(18083);
