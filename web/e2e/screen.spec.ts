@@ -634,7 +634,10 @@ test("a document can be read next to cameras", async ({ browser }) => {
   await alice.bringToFront();
   await button(alice, "Stop showing").click();
   await expect(screen(bob)).toHaveCount(0);
-  for (const page of [alice, bob]) await expect.poll(() => face(page)).toBe(1280);
+  for (const page of [alice, bob]) {
+    await expect.poll(() => face(page)).toBe(1280);
+    await expect.poll(() => sent(page)).toEqual([320, 640, 1280]);
+  }
 });
 
 test("two people read a document, and one of them has no camera", async ({ browser }) => {

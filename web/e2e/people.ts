@@ -250,6 +250,15 @@ export const cameras = (page: Page): Promise<string[]> =>
 export const allowCamera = (...pages: Page[]) =>
   Promise.all(pages.map((page) => page.context().grantPermissions(["microphone", "camera"], { origin: site })));
 
+/** Whether every picture on the page moves. Chrome's false camera shows a clock. */
+export const moves = async (page: Page) => {
+  const times = () => page.locator("video").evaluateAll((videos: HTMLVideoElement[]) => videos.map((video) => video.getVideoPlaybackQuality().totalVideoFrames));
+  const before = await times();
+  await page.waitForTimeout(500);
+  const after = await times();
+  return after.length > 0 && after.every((frames, i) => frames > before[i]!);
+};
+
 /** The width of the picture that arrives from the only other camera. */
 export const face = (page: Page): Promise<number> =>
   page.locator("li:not(.self) .film video").evaluate((video: HTMLVideoElement) => video.videoWidth);

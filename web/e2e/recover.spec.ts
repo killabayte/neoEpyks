@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { aliceAndBob, button, call, cameras, contact, couple, enter, everybodyLeaves, heard, household, invite, line, look, messages, microphones, noWay, sent } from "./people";
+import { aliceAndBob, button, call, cameras, contact, couple, enter, everybodyLeaves, heard, household, invite, line, look, messages, microphones, moves, noWay, sent } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -116,6 +116,7 @@ test("after a failure of LiveKit a camera is on for everybody or for nobody", as
     await fails();
     await talk(alice, bob);
     await expect(film).toHaveCount(1);
+    await expect.poll(() => moves(bob)).toBe(true);
     await expect.poll(() => sent(alice)).toEqual([320, 640, 1280]);
 
     // She turns it off while LiveKit publishes it anew.

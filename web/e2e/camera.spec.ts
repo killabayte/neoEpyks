@@ -1,18 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { aliceAndBob, allowCamera, button, call, cameras, contact, everybodyLeaves, face, heard, pair, three, voices } from "./people";
+import { aliceAndBob, allowCamera, button, call, cameras, contact, everybodyLeaves, face, heard, moves, pair, three, voices } from "./people";
 
 test.afterEach(everybodyLeaves);
 
 const film = (page: Page) => page.locator(".film");
-
-/** Whether every picture on the page moves. Chrome's false camera shows a clock. */
-const moves = async (page: Page) => {
-  const times = () => page.locator("video").evaluateAll((videos: HTMLVideoElement[]) => videos.map((video) => video.getVideoPlaybackQuality().totalVideoFrames));
-  const before = await times();
-  await page.waitForTimeout(500);
-  const after = await times();
-  return after.length > 0 && after.every((frames, i) => frames > before[i]!);
-};
 
 test("two people see each other, and a camera that is off is off", async ({ browser }) => {
   const [alice, bob] = await aliceAndBob(browser);
