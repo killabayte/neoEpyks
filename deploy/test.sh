@@ -53,6 +53,8 @@ expect "ports of livekit" "443/udp 7881/tcp 7882/udp " "$ports"
 relay
 logging=$(docker inspect --format '{{.HostConfig.LogConfig.Type}}' "$(compose ps --quiet livekit)")
 expect "what LiveKit writes down" none "$logging"
+compose cp neod:/etc/ssl/certs/ca-certificates.crt "$folder/authorities" >/dev/null 2>&1 || : >"$folder/authorities"
+expect "neod recognises the push services of the browsers" yes "$([ "$(grep -c BEGIN "$folder/authorities")" -gt 50 ] && echo yes)"
 expect "an invitation leads to the server" "https://localhost/#invite" "$(compose exec -T neod /neod invite | cut -d= -f1)"
 
 expect "a stranger sees nobody" 401 "$(status https://localhost/api/home)"

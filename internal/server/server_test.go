@@ -10,6 +10,7 @@ import (
 	"testing/fstest"
 
 	"github.com/killabayte/neoEpyks/internal/media"
+	"github.com/killabayte/neoEpyks/internal/push"
 )
 
 // Only the window that has the place in a call reaches LiveKit, only its signalling, and only with the grant for this place.
@@ -75,7 +76,7 @@ func TestOnlySignallingReachesLiveKit(t *testing.T) {
 
 func TestClientIsServedUnderTheContentPolicy(t *testing.T) {
 	target, _ := url.Parse("http://127.0.0.1:1")
-	neod := httptest.NewServer(New(fstest.MapFS{"index.html": {Data: []byte("client")}}, nil, target, media.Keys{Key: "key", Secret: "secret"}))
+	neod := httptest.NewServer(New(fstest.MapFS{"index.html": {Data: []byte("client")}}, nil, target, media.Keys{Key: "key", Secret: "secret"}, &push.Sender{}))
 	defer neod.Close()
 
 	response, err := http.Get(neod.URL)

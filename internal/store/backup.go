@@ -34,8 +34,9 @@ func Restore(file, household string) (Summary, error) {
 		if err := s.migrate(); err != nil {
 			return 0, err
 		}
-		// Somebody may have used them after the backup.
-		_, err := s.db.Exec("DELETE FROM invites WHERE device_id IS NULL")
+		// Somebody may have used the invitations after the backup, or turned the notifications off. A browser that still wants
+		// them says so when its page is opened.
+		_, err := s.db.Exec("DELETE FROM invites WHERE device_id IS NULL; DELETE FROM pushes")
 		return len(migrations), err
 	})
 }

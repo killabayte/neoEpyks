@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 
+	"github.com/killabayte/neoEpyks/internal/push"
 	"github.com/killabayte/neoEpyks/internal/store"
 )
 
@@ -21,6 +22,7 @@ type people struct {
 	run   string // drawn at every start. The household can be one that was restored from an older backup
 	hub   *hub
 	calls *calls
+	push  *push.Sender
 	pace  pace
 }
 
@@ -97,7 +99,8 @@ func (p people) home(w http.ResponseWriter, r *http.Request, me store.Session) {
 		}
 	}
 	p.unlock()
-	answer(w, map[string]any{"run": p.run, "me": me.Person, "device": me.Device, "people": entries, "call": call, "lastCall": last}, err)
+	answer(w, map[string]any{"run": p.run, "me": me.Person, "device": me.Device, "people": entries, "call": call, "lastCall": last,
+		"pushKey": p.push.Public()}, err)
 }
 
 // remember keeps the browser signed in for as long as browsers allow, counted from the last visit.

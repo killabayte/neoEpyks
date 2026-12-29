@@ -26,6 +26,7 @@ type calls struct {
 	left   leavers
 	mu     sync.Mutex
 	news   []news               // what changed under the lock
+	wakes  []wake               // for whom a call began or stopped to ring under it
 	rooms  map[string]*call     // the one call of a conversation
 	active map[string]*call     // the call that rings for an account, or that it is in
 	last   map[string]*lastCall // by device
@@ -50,8 +51,8 @@ type call struct {
 	group    bool
 	caller   store.Session // began it, and can leave it like everybody else
 	sides    []*side       // everybody in the conversation
-	began    time.Time
-	answered time.Time // zero until the first one answers
+	until    time.Time     // it rings for nobody afterwards
+	answered time.Time     // zero until the first one answers
 	// The last screen that was shown, also after it stopped: what somebody began before it can never win any more.
 	show      string
 	presenter *side // who shows it now
@@ -115,6 +116,9 @@ func (c *call) side(account string) *side {
 	return nil
 }
 
+// left is how long it can still ring, in milliseconds.
+func (c *call) left() int64 { return max(0, time.Until(c.until).Milliseconds()) }
+
 // of returns the side of a device in this call. While it rings, that is every device of the person.
 func (c *call) of(me store.Session) *side {
 	if s := c.side(me.ID); s != nil && (s.state == rings || s.state == in && s.device.Device == me.Device) {
@@ -142,6 +146,7 @@ type callView struct {
 	Contact  string `json:"contact"` // the other account, or the group
 	Caller   string `json:"caller"`
 	Rings    bool   `json:"rings"`          // for this person
+	Left     int64  `json:"left,omitempty"` // while it does: for how long, in milliseconds
 	Answered bool   `json:"answered"`       // by anybody
 	Page     string `json:"page,omitempty"` // the window of this device that holds the call
 	Place    string `json:"place,omitempty"`
@@ -162,6 +167,9 @@ func (c *call) view(me store.Session) *callView {
 	my := c.of(me)
 	view := callView{ID: c.id, Contact: c.room, Caller: c.caller.ID, Rings: my.state == rings, Answered: !c.answered.IsZero(),
 		Page: my.page, Place: my.place, Show: c.show}
+	if view.Rings {
+		view.Left = c.left()
+	}
 	if c.presenter != nil {
 		view.Presenter = c.presenter.account
 	}
@@ -245,9 +253,12 @@ func (p people) lock() {
 
 // unlock ends a step. It writes the line of each call that ended in it, and tells everybody in the conversation.
 func (p people) unlock() {
-	all := p.calls.news
-	p.calls.news = nil
+	all, wakes := p.calls.news, p.calls.wakes
+	p.calls.news, p.calls.wakes = nil, nil
 	p.calls.mu.Unlock()
+	for _, w := range wakes {
+		p.wake(w)
+	}
 	for _, n := range all {
 		if n.outcome != "" {
 			p.record(n.call, n.outcome)
@@ -285,7 +296,7 @@ func (p people) expire(c *call) {
 			s.there = time.Now()
 		}
 		switch {
-		case s.state == rings && time.Since(c.began) > p.pace.ring:
+		case s.state == rings && time.Now().After(c.until):
 		case s.state != in || c.answered.IsZero():
 			continue
 		// The window is gone, or perhaps nobody answers the browser's question about the microphone.
@@ -294,7 +305,7 @@ func (p people) expire(c *call) {
 		default:
 			continue
 		}
-		p.calls.release(c, s, true)
+		p.calls.release(c, s, true, "")
 	}
 	p.calls.settle(c, outcome, broke)
 }
@@ -313,6 +324,9 @@ func (cs *calls) find(id string, me store.Session) (*call, *side, error) {
 func (cs *calls) take(c *call, s *side, me store.Session, page string, attempt int) {
 	now := time.Now()
 	if s.state != in {
+		if s.state == rings {
+			cs.quiet(c, s, "answered", me.Device)
+		}
 		if c.answered.IsZero() && c.count(in) > 0 {
 			c.answered = now
 		}
@@ -396,10 +410,15 @@ func (cs *calls) insist() {
 	}
 }
 
-// release takes a person out of a call. interrupted: nobody hung up.
-func (cs *calls) release(c *call, s *side, interrupted bool) {
-	if s.state == out {
+// release takes a person out of a call. interrupted: nobody hung up. decliner: the device on which they did not want it.
+func (cs *calls) release(c *call, s *side, interrupted bool, decliner string) {
+	switch {
+	case s.state == out:
 		return
+	case s.state == rings && decliner != "":
+		cs.quiet(c, s, "declined", decliner)
+	case s.state == rings:
+		cs.quiet(c, s, "missed", "")
 	}
 	if s.state == in && !c.answered.IsZero() {
 		cs.last[s.device.Device] = &lastCall{c.id, s.page, interrupted}
@@ -429,7 +448,7 @@ func (cs *calls) settle(c *call, outcome string, interrupted bool) {
 		return
 	}
 	for _, s := range c.sides {
-		cs.release(c, s, interrupted)
+		cs.release(c, s, interrupted, "")
 	}
 	delete(cs.rooms, c.room)
 	cs.changed(c, outcome)
@@ -461,7 +480,7 @@ func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Sessi
 		answer(w, nil, err)
 		return
 	}
-	c := &call{id: rand.Text(), room: room, group: group, caller: me, began: time.Now()}
+	c := &call{id: rand.Text(), room: room, group: group, caller: me, until: time.Now().Add(p.pace.ring)}
 	for _, account := range members {
 		c.sides = append(c.sides, &side{account: account})
 	}
@@ -483,7 +502,7 @@ func (p people) start(c *call, me store.Session, asks windows, wanted string) (*
 	if last := p.calls.active[me.ID]; last != nil && !(c.group && last == runs) {
 		if my := last.of(me); my != nil && my.page == asks.Page && my.attempt < asks.Attempt {
 			outcome := last.outcome(me)
-			p.calls.release(last, my, true)
+			p.calls.release(last, my, true, "")
 			p.calls.settle(last, outcome, true)
 			runs = p.calls.rooms[c.room]
 		}
@@ -504,6 +523,7 @@ func (p people) start(c *call, me store.Session, asks windows, wanted string) (*
 		if s.account != me.ID && p.calls.active[s.account] == nil {
 			s.state = rings
 			p.calls.active[s.account] = c
+			p.calls.wakes = append(p.calls.wakes, wake{s.account, c.id, "ring", "", c.until})
 		}
 	}
 	if c.count(rings) == 0 {
@@ -640,7 +660,7 @@ func (p people) endCall(w http.ResponseWriter, r *http.Request, me store.Session
 	c, my, err := p.calls.find(id, me)
 	if err == nil && body.know(my) && !(body.Failed && my.page != body.Page && p.hub.shows(my.page)) {
 		outcome := c.outcome(me)
-		p.calls.release(c, my, body.Failed)
+		p.calls.release(c, my, body.Failed, me.Device)
 		p.calls.settle(c, outcome, body.Failed)
 	}
 	p.unlock()

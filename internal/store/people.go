@@ -146,14 +146,17 @@ func (s *Store) EachDevice(show func(Person, Device)) error {
 
 // Revoke ends the session of one device for good.
 func (s *Store) Revoke(device string) error {
-	result, err := s.db.Exec("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", time.Now().Unix(), device)
-	if err != nil {
+	return s.write(func(tx *sql.Tx) error {
+		result, err := tx.Exec("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", time.Now().Unix(), device)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(err, ErrNoDevice)
+		}
+		_, err = tx.Exec("DELETE FROM pushes WHERE device_id = ?", device)
 		return err
-	}
-	if n, err := result.RowsAffected(); err != nil || n == 0 {
-		return errors.Join(err, ErrNoDevice)
-	}
-	return nil
+	})
 }
 
 // The secrets are random and long, so a plain hash is enough to make a stolen file useless for signing in.

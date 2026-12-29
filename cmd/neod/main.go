@@ -11,10 +11,12 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/killabayte/neoEpyks/internal/media"
+	"github.com/killabayte/neoEpyks/internal/push"
 	"github.com/killabayte/neoEpyks/internal/server"
 	"github.com/killabayte/neoEpyks/internal/store"
 	"github.com/killabayte/neoEpyks/web"
@@ -81,9 +83,18 @@ func serve(args []string) error {
 		return err
 	}
 	defer household.Close()
+	wakes, err := household.PushKeys(push.NewKeys)
+	if err != nil {
+		return err
+	}
+	// Push services want to know whom to ask about what arrives. The local trial has no address of its own.
+	contact := os.Getenv("NEOD_URL")
+	if !strings.HasPrefix(contact, "https://") {
+		contact = "https://localhost"
+	}
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           server.New(web.Files(), household, target, keys),
+		Handler:           server.New(web.Files(), household, target, keys, push.New(wakes, contact, http.DefaultTransport)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
