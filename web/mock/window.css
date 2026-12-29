@@ -1,12 +1,4 @@
 /* What the drawings have and style.css does not */
-.call-chat {
-  height: 100vh;
-  height: 100dvh;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(340px, 32vw, 450px);
-  grid-template-rows: minmax(0, 1fr);
-}
-
 .contacts small, .peer p { display: block; font-size: .865rem; }
 .contact small { color: #48606d; }
 .presence {
@@ -32,11 +24,6 @@
 .peer p { margin-top: .2rem; }
 .peer .presence { margin-right: .25rem; width: 14px; height: 14px; }
 .peer button { margin-left: auto; }
-
-@media (max-width: 740px), (orientation: landscape) and (max-height: 490px) {
-  .call-chat { grid-template-columns: minmax(0, 1fr); }
-  .call-chat .thread { display: none; }
-}
 
 @media (forced-colors: active) {
   .presence { border: 1px solid CanvasText; }

@@ -127,7 +127,7 @@ test("news that come before the server knows the call do no harm", async ({ brow
   }
   release();
   await button(bob, "Answer").click();
-  for (const page of [alice, bob]) await expect(page.locator("main:not(.ringing) .people li")).toHaveCount(2);
+  for (const page of [alice, bob]) await expect(page.locator(".side > :not(.ringing) .people li")).toHaveCount(2);
 });
 
 test("without a microphone nobody rings and nobody waits", async ({ browser }) => {

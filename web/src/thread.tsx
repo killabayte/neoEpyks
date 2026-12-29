@@ -1,4 +1,4 @@
-import { Fragment } from "preact";
+import { Fragment, type ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Contact, Home, Person } from "./household";
 import { ask, isSame, textOf, type Event, type Outbox, type Pending } from "./messages";
@@ -8,7 +8,7 @@ import { language, t } from "./texts";
 const page = 100; // as the server
 
 /** The conversation with one person or a group. */
-export function Thread({ home, person, outbox, refresh, missed, call }: {
+export function Thread({ home, person, outbox, refresh, missed, call, head }: {
   home: Home;
   person: Contact;
   outbox: Outbox;
@@ -16,6 +16,8 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
   missed: { current: boolean };
   /** Calls, or comes into the call that runs. */
   call: (running?: string) => void;
+  /** Stands above the conversation in a call. A group still says who reads along. */
+  head?: ComponentChildren;
 }) {
   const { room } = person;
   const { device, me } = home;
@@ -97,20 +99,23 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
 
   return (
     <section class="thread">
-      <header class="peer">
-        <button class="round back" aria-label={t.back} title={t.back} onClick={() => history.back()}><Icon name="back" /></button>
-        <Portrait person={person} />
-        {person.members ? (
-          <details class="group">
-            <summary>
-              <h1 class="clip"><bdi>{person.name}</bdi></h1>
-              <span class="clip">{names}</span>
-            </summary>
-          </details>
-        ) : <h1><bdi>{person.name}</bdi></h1>}
-        {!home.call && !running && <Answer label={t.call} act={() => call()} />}
-      </header>
-      {running && (
+      {head}
+      {(!head || person.members) && (
+        <header class="peer">
+          {!head && <button class="round back" aria-label={t.back} title={t.back} onClick={() => history.back()}><Icon name="back" /></button>}
+          <Portrait person={person} />
+          {person.members ? (
+            <details class="group">
+              <summary>
+                <h1 class="clip"><bdi>{person.name}</bdi></h1>
+                <span class="clip">{names}</span>
+              </summary>
+            </details>
+          ) : <h1><bdi>{person.name}</bdi></h1>}
+          {!head && !home.call && !running && <Answer label={t.call} act={() => call()} />}
+        </header>
+      )}
+      {!head && running && (
         <div class="ongoing actions">
           <p role="status">{t.talking(running.people.map((id) => person.members.find((one) => one.id === id)?.name).join(", "))}</p>
           {!home.call && !running.people.includes(me.id) && <Answer label={t.joinCall} act={() => call(running.id)} />}
@@ -168,7 +173,7 @@ function Bubble({ message, person, run, children }: {
   message: Event | Pending;
   person?: Person;
   run?: "first" | "next";
-  children?: preact.ComponentChildren;
+  children?: ComponentChildren;
 }) {
   const state = "state" in message && message.state !== "sent" ? ` ${message.state}` : "";
   return (

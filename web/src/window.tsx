@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { TargetedSubmitEvent } from "preact";
+import type { ComponentChildren, TargetedSubmitEvent } from "preact";
 import { accept, random, visit, type Contact, type Home, type Invitation, type Visit } from "./household";
 import { listen, onReturn } from "./live";
 import { Outbox, ask } from "./messages";
@@ -142,11 +142,16 @@ function Window({ home, refresh, missed }: {
   const others = people.filter(({ members }) => !members);
   const creating = chosen === null && others.length > 1;
   useEffect(() => {
+    // Of a conversation beside a call only the entry is left after a reload, and to go forward.
+    const passed = () => history.state?.chat && (history.back(), true);
     const moved = () => {
+      if (passed()) return;
       setChosen(history.state?.person);
+      setChat(undefined);
       void refresh();
     };
     addEventListener("popstate", moved);
+    passed();
     return () => removeEventListener("popstate", moved);
   }, []);
   const show = (id: string | null) => {
@@ -159,8 +164,33 @@ function Window({ home, refresh, missed }: {
     void refresh();
   };
 
+  // The call whose conversation stands beside it. Back closes that, so it has an entry of its own in the history.
+  const [chat, setChat] = useState<string | undefined>();
+  const close = () => {
+    if (history.state?.chat === chat) history.back();
+    setChat(undefined);
+  };
+  useEffect(() => {
+    if (chat && chat !== held?.id) close();
+  }, [held?.id]);
+
+  const thread = (person: Contact, head?: ComponentChildren) => (
+    <Thread key={`${person.id} ${home.run}`} home={home} person={person} outbox={outbox} refresh={refresh} missed={missed} head={head}
+      call={(running) => phone.dial(person, running)} />
+  );
   // A call fills the window and leads to the conversation, where its line stands afterwards.
-  if (held) return <Screen call={held.call} contact={contactOf(held.contact)} me={me} hangUp={() => phone.hangUp()} />;
+  if (held) {
+    const contact = contactOf(held.contact);
+    const open = () => {
+      if (chosen !== contact.id) show(contact.id);
+      history.pushState({ person: contact.id, chat: held.id }, "");
+      setChat(held.id);
+    };
+    return (
+      <Screen call={held.call} contact={contact} me={me} hangUp={() => phone.hangUp()}
+        thread={chat ? (head) => thread(contact, head) : undefined} toggle={chat ? close : open} />
+    );
+  }
   if (other && from && caller) {
     return (
       <Ringing contact={from} caller={from.members && caller} me={me} status={t.incoming}>
@@ -236,8 +266,7 @@ function Window({ home, refresh, missed }: {
       {creating ? (
         <NewGroup device={home.device} people={others} refresh={refresh} show={show} />
       ) : person ? (
-        <Thread key={`${person.id} ${home.run}`} home={home} person={person} outbox={outbox} refresh={refresh} missed={missed}
-          call={(running) => phone.dial(person, running)} />
+        thread(person)
       ) : (
         <section class="empty">
           <h1>{t.welcome(me.name)}</h1>

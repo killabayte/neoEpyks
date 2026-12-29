@@ -14,7 +14,7 @@ async function explained(page: Page, title: string) {
   await page.evaluate(() => void ((window as any).connections.length = 0));
 }
 const interrupted = (page: Page) => explained(page, "The call was interrupted");
-const live = (page: Page) => expect(page.locator("main:not(.ringing) .people li")).toHaveCount(2);
+const live = (page: Page) => expect(page.locator(".side > :not(.ringing) .people li")).toHaveCount(2);
 const reconnecting = (page: Page) => page.getByRole("status").getByText("Reconnecting…");
 const talk = async (...pages: Page[]) => {
   for (const page of pages) await expect.poll(() => heard(page), { timeout: 25_000 }).toBeGreaterThan(0.0001);
@@ -52,6 +52,9 @@ test("a short failure of LiveKit heals, and after a long one both can call again
     await contact(alice, "Bob").click();
     await alice.clock.install();
     await call(alice, bob);
+    // On his phone the conversation covers the call. He learns of it there.
+    await bob.setViewportSize({ width: 390, height: 844 });
+    await button(bob, "Messages").click();
 
     await stopMedia();
     for (const page of [alice, bob]) await expect(reconnecting(page)).toBeVisible();
