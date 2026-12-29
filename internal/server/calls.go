@@ -23,6 +23,7 @@ var (
 // of a call is a line in the conversation. Everybody uses lock() and unlock().
 type calls struct {
 	media  media.Server
+	left   leavers
 	mu     sync.Mutex
 	news   []news               // what changed under the lock
 	rooms  map[string]*call     // the one call of a conversation
@@ -79,8 +80,15 @@ type side struct {
 	// In a group it ends with the place.
 	open  context.Context
 	close context.CancelFunc
-	// The last attempt of each window that got the place, also of those that left. A request to come in can be late as well.
+	// The last attempt of each window that got the place or gave it up. A request to come in can arrive after both.
 	tried map[string]int
+}
+
+func (s *side) tries(page string, attempt int) {
+	if s.tried == nil {
+		s.tried = map[string]int{}
+	}
+	s.tried[page] = max(s.tried[page], attempt)
 }
 
 // participant is the name of a window in the LiveKit room. In a group nobody has the same one twice: whoever left may not
@@ -162,14 +170,12 @@ func (c *call) view(me store.Session) *callView {
 	return &view
 }
 
-// current returns the call of a device and the one before it, nil if there is none.
-func (p people) current(me store.Session) (*callView, *lastCall) {
-	p.lock()
-	defer p.unlock()
-	if c := p.calls.active[me.ID]; c != nil && c.of(me) != nil {
-		return c.view(me), p.calls.last[me.Device]
+// current returns the call of a device and the one before it, nil if there is none. It needs the lock.
+func (cs *calls) current(me store.Session) (*callView, *lastCall) {
+	if c := cs.active[me.ID]; c != nil && c.of(me) != nil {
+		return c.view(me), cs.last[me.Device]
 	}
-	return nil, p.calls.last[me.Device]
+	return nil, cs.last[me.Device]
 }
 
 // running is the call of a group, for whoever may still come in.
@@ -178,10 +184,9 @@ type running struct {
 	People []string `json:"people"` // the accounts in it
 }
 
-func (p people) running(room string) *running {
-	p.lock()
-	defer p.unlock()
-	c := p.calls.rooms[room]
+// running returns the call of a conversation, nil if there is none. It needs the lock.
+func (cs *calls) running(room string) *running {
+	c := cs.rooms[room]
 	if c == nil {
 		return nil
 	}
@@ -314,10 +319,7 @@ func (cs *calls) take(c *call, s *side, me store.Session, page string, attempt i
 		if c.group {
 			s.open, s.close = context.WithCancel(s.open)
 		}
-		if s.tried == nil {
-			s.tried = map[string]int{}
-		}
-		s.tried[page] = attempt
+		s.tries(page, attempt)
 	}
 	s.device, s.page, s.attempt, s.there = me, page, attempt, now
 	cs.changed(c, "")
@@ -329,33 +331,62 @@ func (cs *calls) throwOut(c *call, s *side) {
 	switch {
 	case s.close == nil:
 	case s.joined:
-		go cs.remove(c, s.place, s.close)
+		go cs.remove(leaver{c.id, s.place}, s.close)
 	default:
 		s.close() // it never had a grant
 	}
 	s.place, s.open, s.close = "", nil, nil
 }
 
-// remove gets a window out of a LiveKit room in which the others go on. LiveKit tells the window why, if it answers at once.
-// Then every connection of the window ends, also one that LiveKit did not let in yet, and without one nobody gets into the
-// room. What LiveKit made of the last one goes as well. If LiveKit does not confirm that, it matters as long as the call goes on.
-func (cs *calls) remove(c *call, participant string, disconnect func()) {
+// leaver is a window that has to leave a LiveKit room.
+type leaver struct{ room, participant string }
+
+// leavers are those that LiveKit did not confirm to be gone. The end of the call does not help: two pages that have lost this
+// server can still hear each other.
+type leavers struct {
+	mu  sync.Mutex
+	all []leaver
+}
+
+// remove gets a window out of a LiveKit room. LiveKit tells the window why, if it answers at once. Then every connection of
+// the window ends, also one that LiveKit did not let in yet, and without one nobody gets into the room. What LiveKit made of
+// the last one goes as well.
+func (cs *calls) remove(who leaver, disconnect func()) {
 	time.AfterFunc(time.Second, disconnect)
-	cs.media.Remove(c.id, participant)
+	cs.media.Remove(who.room, who.participant)
 	disconnect()
-	for pause := time.Second; ; pause = min(2*pause, time.Minute) {
+	time.Sleep(time.Second)
+	err := cs.media.Remove(who.room, who.participant)
+	if err == nil {
+		return
+	}
+	log.Printf("LiveKit does not remove a participant, trying again: %v", err)
+	cs.left.mu.Lock()
+	defer cs.left.mu.Unlock()
+	if cs.left.all = append(cs.left.all, who); len(cs.left.all) == 1 {
+		go cs.insist()
+	}
+}
+
+// insist asks LiveKit until everybody has left who has to. There is one request at a time, however many wait.
+func (cs *calls) insist() {
+	pause := time.Second
+	for waiting := true; waiting; {
 		time.Sleep(pause)
-		err := cs.media.Remove(c.id, participant)
+		cs.left.mu.Lock()
+		who := cs.left.all[0]
+		cs.left.mu.Unlock()
+		err := cs.media.Remove(who.room, who.participant)
+		cs.left.mu.Lock()
+		cs.left.all = cs.left.all[1:]
 		if err == nil {
-			return
+			pause = 0
+		} else {
+			cs.left.all = append(cs.left.all, who) // after the others
+			pause = max(time.Second, min(2*pause, time.Minute))
 		}
-		log.Printf("LiveKit does not remove a participant: %v", err)
-		cs.mu.Lock()
-		over := cs.rooms[c.room] != c
-		cs.mu.Unlock()
-		if over {
-			return
-		}
+		waiting = len(cs.left.all) > 0
+		cs.left.mu.Unlock()
 	}
 }
 
@@ -590,8 +621,19 @@ func (p people) endCall(w http.ResponseWriter, r *http.Request, me store.Session
 	if !read(w, r, &body) {
 		return
 	}
+	if !randomID.MatchString(body.Page) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	id := r.PathValue("call")
 	p.lock()
-	c, my, err := p.calls.find(r.PathValue("call"), me)
+	// The request to come in with this attempt can still be on its way.
+	for _, c := range p.calls.rooms {
+		if my := c.side(me.ID); c.id == id && my != nil {
+			my.tries(body.Page, body.Attempt)
+		}
+	}
+	c, my, err := p.calls.find(id, me)
 	if err == nil && body.know(my) && !(body.Failed && my.page != body.Page && p.hub.shows(my.page)) {
 		outcome := c.outcome(me)
 		p.calls.release(c, my, body.Failed)

@@ -156,6 +156,70 @@ test("a window that wants the call from another one does not wait for a place th
   await expect(there(papa)).toHaveCount(2);
 });
 
+test("whoever comes in and hangs up at once has not answered", async ({ browser }) => {
+  const [[papa, mama, brother]] = await family(browser);
+  await button(papa, "Call").click();
+  await button(mama, "Decline").click();
+  let release = () => {};
+  const late = new Promise<void>((resolve) => (release = resolve));
+  await mama.route("**/api/calls", async (route) => {
+    await late;
+    await route.continue();
+  });
+  const asks = mama.waitForRequest("**/api/calls");
+  await button(mama, "Join the call").click();
+  await asks;
+  const ends = mama.waitForResponse("**/end");
+  await button(mama, "Hang up").click();
+  await ends;
+  const answer = mama.waitForResponse("**/api/calls");
+  release();
+  expect(await (await answer).json()).toBeNull();
+  await button(brother, "Decline").click();
+  await expect(messages(papa).last()).toContainText("No answer");
+});
+
+// The caller, and a second window that wants the call while it still rings. Before the server's word about the place of this
+// window arrives, a home says that somebody answered. The page looks at that home either before the word or just after it.
+for (const [who, path] of [["the caller", "**/api/calls"], ["another window", "**/join"]] as const) {
+  for (const pause of [0, 200]) {
+    test(`${who} hears of an answer before it hears of its place, ${pause} ms`, async ({ browser }) => {
+      const [[papa, mama], , group] = await family(browser);
+      let window = papa;
+      if (who === "another window") {
+        await button(papa, "Call").click();
+        await expect(button(mama, "Answer")).toBeVisible();
+        window = await papa.context().newPage();
+        await window.goto("/");
+        await contact(window, group).click();
+      }
+      let release = () => {};
+      const late = new Promise<void>((resolve) => (release = resolve));
+      let decided = () => {};
+      const decision = new Promise<void>((resolve) => (decided = resolve));
+      let released = false;
+      await window.route(path, async (route) => {
+        const response = await route.fetch();
+        decided();
+        if (!released) await late;
+        await route.fulfill({ response });
+      });
+      await window.route("**/api/home", (route) => released ? new Promise(() => {}) : route.continue()); // then nothing puts it right
+      const news = window.waitForResponse(async (response) => response.url().endsWith("/api/home")
+        && (await response.json()).call?.answered);
+      await button(window, who === "the caller" ? "Call" : "Return to the call").click();
+      await decision;
+      await button(mama, "Answer").click();
+      await news;
+      await window.waitForTimeout(pause);
+      released = true;
+      release();
+      await expect(there(window)).toHaveCount(2);
+      await expect.poll(() => voices(window)).toBe(1);
+    });
+  }
+}
+
 test("an old answer of the server does not bring back who has left", async ({ browser }) => {
   const [[papa, mama, brother], [Papa, Mama, Brother]] = await family(browser);
   await button(papa, "Call").click();

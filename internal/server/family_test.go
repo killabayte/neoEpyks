@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -241,7 +242,7 @@ func TestHowAFamilyCallBeginsAndEnds(t *testing.T) {
 		}, "ended"},
 		"whoever declined comes in after all": {func(f *family, id string) {
 			f.act("b2", id, "end")
-			if view, _ := f.ring("b2", map[string]any{"call": id}); view == nil || !view.Answered {
+			if view, _ := f.ring("b2", map[string]any{"call": id, "attempt": 1}); view == nil || !view.Answered {
 				f.t.Errorf("b2 comes in: %+v", view)
 			}
 			if got := f.state("a1"); got != "a1 b2 c3? talk" {
@@ -344,7 +345,7 @@ func TestTwoDevicesInAFamilyCall(t *testing.T) {
 		t.Errorf("one person twice: %d", code)
 	}
 	f.act("d5", call.ID, "end")
-	if view, _ := f.ring("b2", map[string]any{"call": call.ID}); view == nil {
+	if view, _ := f.ring("b2", map[string]any{"call": call.ID, "attempt": 1}); view == nil {
 		t.Error("the other device cannot come in after that")
 	}
 }
@@ -444,6 +445,33 @@ func TestALateRequestToComeIn(t *testing.T) {
 	}
 	if in(3) == nil || f.state("a1") != "a1 b2 c3 talk" {
 		t.Errorf("c3 does not come in again: %q", f.state("a1"))
+	}
+}
+
+// Somebody wants to come in and hangs up at once, and the word of that is faster. It is no answer to the one who calls.
+func TestARequestToComeInThatWasGivenUp(t *testing.T) {
+	f := newFamily(t, "http://127.0.0.1:1", "a1", "b2", "c3")
+	call, _ := f.ring("a1", nil)
+	f.act("b2", call.ID, "end")
+	for _, attempt := range []int{5, 3} { // the second one took a long way
+		f.ask("b2", "POST", "/api/calls/"+call.ID+"/end", map[string]any{"attempt": attempt}, nil)
+	}
+	for _, attempt := range []int{5, 4} {
+		if view, code := f.ring("b2", map[string]any{"call": call.ID, "attempt": attempt}); view != nil || code != 200 {
+			t.Errorf("attempt %d: %d, %+v", attempt, code, view)
+		}
+	}
+	f.is(map[string]string{"a1": "a1 c3?", "b2": "", "c3": "a1 c3? rings here"})
+	f.act("c3", call.ID, "end")
+	if got := f.line(); got != "missed" {
+		t.Errorf("the line says %q", got)
+	}
+
+	// It says nothing about the next call.
+	call, _ = f.ring("a1", nil)
+	f.act("b2", call.ID, "end")
+	if view, _ := f.ring("b2", map[string]any{"call": call.ID, "attempt": 1}); view == nil {
+		t.Error("b2 does not come into the next call")
 	}
 }
 
@@ -640,7 +668,7 @@ func TestAConnectionEndsWithThePlace(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/twirp/") {
 			mu.Lock()
 			defer mu.Unlock()
-			if asked = append(asked, r.URL.Path); len(asked) == 2 || len(asked) > 3 {
+			if asked = append(asked, r.URL.Path); len(asked) == 2 {
 				w.WriteHeader(http.StatusInternalServerError)
 			}
 			return
@@ -698,13 +726,57 @@ func TestAConnectionEndsWithThePlace(t *testing.T) {
 		return len(asked)
 	}
 	eventually(t, "it is asked again after an error", func() bool { return times() == 3 })
-	// After the call it does not matter any more.
-	f.grant("c3", call.ID)
-	f.act("c3", call.ID, "end")
-	eventually(t, "it is asked once more", func() bool { return times() == 5 })
-	time.Sleep(2500 * time.Millisecond)
-	if times() != 5 {
-		t.Errorf("asked %d times", times())
+}
+
+// Two pages that have lost neod can still talk to each other, so the end of the call is no reason to give up.
+func TestEverybodyLeavesLiveKitAfterTheCall(t *testing.T) {
+	var mu sync.Mutex
+	failed, gone, now, most := 0, map[string]int{}, 0, 0
+	livekit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Room, Identity string }
+		json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		now++
+		// Everybody asks twice on the own account. What comes after that waits in a row.
+		if late := failed >= 6; late {
+			most = max(most, now)
+		}
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		defer mu.Unlock()
+		now--
+		if failed < 7 {
+			failed++
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		gone[body.Room+" "+body.Identity]++
+	}))
+	defer livekit.Close()
+	f := newFamily(t, livekit.URL, "a1", "b2", "c3")
+	call, _ := f.ring("a1", nil)
+	f.act("b2", call.ID, "answer")
+	f.act("c3", call.ID, "answer")
+	want := map[string]int{}
+	for _, name := range f.names() {
+		f.grant(name, call.ID)
+		want[call.ID+" "+f.place(name)] = 1
+	}
+	for _, name := range f.names() {
+		f.act(name, call.ID, "end")
+	}
+	f.is(map[string]string{"a1": "", "b2": "", "c3": ""})
+	eventually(t, "LiveKit says that all are gone", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(gone) == 3
+	})
+	time.Sleep(1200 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if !maps.Equal(gone, want) || most != 1 {
+		t.Errorf("gone %v, want %v, %d at the same time", gone, want, most)
 	}
 }
 

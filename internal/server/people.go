@@ -87,14 +87,16 @@ func (p people) home(w http.ResponseWriter, r *http.Request, me store.Session) {
 	if cookie, _ := r.Cookie(sessionCookie); err == nil {
 		remember(w, cookie.Value)
 	}
-	call, last := p.current(me)
 	entries := make([]entry, len(contacts))
+	p.lock()
+	call, last := p.calls.current(me)
 	for i, contact := range contacts {
 		entries[i].Contact = contact
 		if contact.Members != nil {
-			entries[i].Call = p.running(contact.Room)
+			entries[i].Call = p.calls.running(contact.Room)
 		}
 	}
+	p.unlock()
 	answer(w, map[string]any{"run": p.run, "me": me.Person, "device": me.Device, "people": entries, "call": call, "lastCall": last}, err)
 }
 

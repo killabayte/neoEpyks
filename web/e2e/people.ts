@@ -255,23 +255,25 @@ export async function heard(page: Page): Promise<number> {
   return (await energy()) - before;
 }
 
-/** From how many others sound arrives within two seconds and is played. */
+/** From how many others sound arrives within two seconds, on a track that an element plays. */
 export async function voices(page: Page): Promise<number> {
   const energies = () =>
     page.evaluate(async () => {
       const all: Record<string, number> = {};
+      const plays = new Set([...document.querySelectorAll("audio")].filter(({ muted, paused }) => !muted && !paused)
+        .flatMap(({ srcObject }) => (srcObject as MediaStream | null)?.getAudioTracks().map(({ id }) => id) ?? []));
       for (const [i, connection] of ((window as any).connections as RTCPeerConnection[]).entries()) {
         for (const report of (await connection.getStats()).values()) {
-          if (report.type === "inbound-rtp" && report.kind === "audio") all[`${i} ${report.ssrc}`] = report.totalAudioEnergy ?? 0;
+          if (report.type !== "inbound-rtp" || !plays.has(report.trackIdentifier)) continue;
+          all[`${i} ${report.ssrc}`] = report.totalAudioEnergy ?? 0;
         }
       }
       return all;
     });
   const before = await energies();
   await page.waitForTimeout(2000);
-  const arrives = Object.entries(await energies()).filter(([id, energy]) => energy - (before[id] ?? 0) > 0.0001).length;
-  const plays = await page.locator("audio").evaluateAll((all: HTMLAudioElement[]) => all.filter(({ muted, paused }) => !muted && !paused).length);
-  return Math.min(arrives, plays);
+  // Whoever is heard only since a moment ago counts next time.
+  return Object.entries(await energies()).filter(([id, energy]) => id in before && energy - before[id]! > 0.0001).length;
 }
 
 /** Tests in one worker share the browser: a forgotten document would be offered to the next test. */

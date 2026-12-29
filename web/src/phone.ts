@@ -92,12 +92,13 @@ export class Phone {
     }
     if (ring === null) return this.drop(); // busy or over, the conversation says so
     if (typeof ring === "string") return this.fail(held, ring === "refused" ? "elsewhere" : "server");
-    held.id = ring.id;
-    held.answered = ring.answered;
     // A home can be faster than this answer. If it knows of this place, it knows more.
-    this.inform(held, this.seen?.place === ring.place ? this.seen! : ring);
+    const now = this.seen?.place === ring.place ? this.seen! : ring;
+    held.id = now.id;
+    held.answered = now.answered;
+    this.inform(held, now);
     this.confirm(held);
-    if (ring.answered) return this.join(held);
+    if (now.answered) return this.join(held);
     this.wait(held);
   }
 
@@ -157,7 +158,13 @@ export class Phone {
       const runs = held.joins && !call && people.some((contact) => contact.members && contact.call?.id === held.id);
       if (!mine && !runs) return this.drop();
     }
-    if (!held || asked < held.known) return;
+    if (!held) return;
+    if (asked < held.known) {
+      // Too old to say whether this window has the place. But the server has confirmed that, and an answer stays an answer.
+      if (held.known === Infinity || call?.id !== held.id || !call!.answered) return;
+      held.answered = true;
+      return void this.join(held);
+    }
     if (call?.id === held.id && call!.page === page) {
       if (!call!.answered) return;
       held.answered = true;
@@ -271,11 +278,12 @@ export class Phone {
     if (access === "refused") return this.refused(held);
     if (typeof access === "string") return this.fail(held, "server");
     held.from = undefined;
-    held.answered ||= access.grant !== undefined;
+    // A home can have been faster here as well, and nobody takes back that they answered.
+    held.answered ||= access.grant !== undefined || this.seen?.id === held.id && this.seen!.answered;
     if (held.known === Infinity) this.confirm(held);
-    if (!access.grant) { // it still rings
+    if (!access.grant) { // it rang when the server wrote this
       held.joining = false;
-      return this.wait(held);
+      return held.answered ? this.join(held) : this.wait(held);
     }
     const joined = await held.call.join(access.grant);
     if (this.held !== held || joined === "stopped") return;
