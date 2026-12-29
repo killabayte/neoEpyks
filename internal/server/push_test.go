@@ -366,7 +366,8 @@ func TestTheLastWordIsNeededForTwoMinutesAfterTheEnd(t *testing.T) {
 	why.until = time.Now().Add(10500 * time.Millisecond)
 	over <- why
 	for _, m := range h.pushes.Arrived(2) {
-		if m.Kind != "missed" || m.TTL != "10" {
+		// It can have waited a little on its way here.
+		if ttl, err := strconv.Atoi(m.TTL); err != nil || m.Kind != "missed" || ttl > 10 || ttl < int(time.Until(why.until).Seconds()) {
 			t.Errorf("%+v", m)
 		}
 	}

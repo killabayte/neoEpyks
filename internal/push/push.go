@@ -60,8 +60,7 @@ func (s *Sender) Public() string { return s.keys.Public }
 // the push service. An error means that it does not even try. Nothing waits here: what goes out later could reach a browser
 // that somebody has revoked meanwhile.
 func (s *Sender) Send(to store.Push, message []byte, until time.Time, done func(error)) error {
-	left := int(time.Until(until).Seconds())
-	if left < 1 {
+	if left(until) < 1 {
 		return errors.New("too late")
 	} else if !Valid(to) {
 		return errors.New("not a push service")
@@ -72,20 +71,23 @@ func (s *Sender) Send(to store.Push, message []byte, until time.Time, done func(
 		return errors.New("too many messages at once")
 	}
 	go func() {
-		err := s.send(to, message, until, left)
+		err := s.send(to, message, until)
 		<-s.turns
 		done(err)
 	}()
 	return nil
 }
 
+// left is for how many whole seconds somebody still needs a message.
+func left(until time.Time) int { return int(time.Until(until).Seconds()) }
+
 // The errors do not come from elsewhere. Those can contain the address, which is a secret of the browser.
-func (s *Sender) send(to store.Push, message []byte, until time.Time, left int) error {
+func (s *Sender) send(to store.Push, message []byte, until time.Time) error {
 	ctx, cancel := context.WithDeadline(context.Background(), until)
 	defer cancel()
 	response, err := webpush.SendNotificationWithContext(ctx, message,
 		&webpush.Subscription{Endpoint: to.Endpoint, Keys: webpush.Keys{P256dh: to.P256dh, Auth: to.Auth}},
-		&webpush.Options{HTTPClient: s.client, Subscriber: s.contact, TTL: left, Urgency: webpush.UrgencyHigh,
+		&webpush.Options{HTTPClient: s.client, Subscriber: s.contact, TTL: left(until), Urgency: webpush.UrgencyHigh,
 			VAPIDPublicKey: s.keys.Public, VAPIDPrivateKey: s.keys.Private})
 	if late := net.Error(nil); errors.As(err, &late) && late.Timeout() {
 		return errors.New("the push service does not answer")
