@@ -144,6 +144,8 @@ Choose somebody in the contacts and write. They need not be there: the message w
 
 New messages appear by themselves, and the title of the tab counts them. They make no sound.
 
+The plus beside the contacts begins a group of 3 to 15 people. Everybody in it reads the same conversation. Who belongs to a group is decided when it is made and cannot be changed yet, and a group cannot call yet.
+
 ## Call somebody
 
 The green button in a conversation calls. It rings for 30 seconds on every page that the other person has open, and the first one that answers has the call. A call ends for both when one hangs up, and what became of it stands in the conversation: how long it was, declined, busy or missed.

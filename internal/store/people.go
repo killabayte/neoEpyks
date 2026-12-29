@@ -88,8 +88,7 @@ func (s *Store) Join(token, session, name string) error {
 
 		if !account.Valid {
 			name = strings.TrimSpace(name)
-			if length := utf8.RuneCountInString(name); !utf8.ValidString(name) || length < 1 || length > 40 ||
-				strings.ContainsFunc(name, unicode.IsControl) {
+			if !validName(name) {
 				return ErrName
 			}
 			account.String = rand.Text()
@@ -106,6 +105,11 @@ func (s *Store) Join(token, session, name string) error {
 		_, err = tx.Exec("UPDATE invites SET device_id = ? WHERE token_hash = ?", device.String, hash(token))
 		return err
 	})
+}
+
+func validName(name string) bool {
+	length := utf8.RuneCountInString(name)
+	return utf8.ValidString(name) && length >= 1 && length <= 40 && !strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // Who returns the person behind a session secret.

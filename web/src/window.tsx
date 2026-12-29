@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { TargetedSubmitEvent } from "preact";
-import { accept, visit, type Home, type Invitation, type Visit } from "./household";
+import { accept, random, visit, type Contact, type Home, type Invitation, type Visit } from "./household";
 import { listen, onReturn } from "./live";
-import { Outbox } from "./messages";
+import { Outbox, ask } from "./messages";
 import { Phone } from "./phone";
 import { ring } from "./ring";
 import { Answer, HangUp, Icon, Privacy, ProblemPage, Ringing, Screen, initials } from "./screens";
@@ -134,9 +134,11 @@ function Window({ home, refresh, missed }: {
   }, [title]);
   useEffect(() => () => void (document.title = "neoEpyks"), []);
 
-  // The browser's own Back leads from a conversation to the contacts, and a reload stays in it.
-  const [chosen, setChosen] = useState<string | undefined>(history.state?.person);
+  // The browser's own Back leads from a conversation to the contacts, and a reload stays in it. null: a new group.
+  const [chosen, setChosen] = useState<string | null | undefined>(history.state?.person);
   const person = people.find(({ id }) => id === chosen);
+  const others = people.filter(({ members }) => !members);
+  const creating = chosen === null && others.length > 1;
   useEffect(() => {
     const moved = () => {
       setChosen(history.state?.person);
@@ -145,8 +147,8 @@ function Window({ home, refresh, missed }: {
     addEventListener("popstate", moved);
     return () => removeEventListener("popstate", moved);
   }, []);
-  const choose = (id: string) => {
-    if (person) history.replaceState({ person: id }, "");
+  const choose = (id: string | null) => {
+    if (person || creating) history.replaceState({ person: id }, "");
     else history.pushState({ person: id }, "");
     setChosen(id);
     void refresh();
@@ -187,8 +189,8 @@ function Window({ home, refresh, missed }: {
     );
   }
   return (
-    <main class={person ? "messenger selected" : "messenger"}>
-      {!person && <OtherLanguage />}
+    <main class={person || creating ? "messenger selected" : "messenger"}>
+      {!person && !creating && <OtherLanguage />}
       {other && (
         <header class="ongoing actions">
           <p role="status">{t.inCall(nameOf(other.person))}</p>
@@ -205,14 +207,19 @@ function Window({ home, refresh, missed }: {
           <bdi>{me.name}</bdi>
         </header>
         <p class="hint"><Icon name="info" />{t.ringsWhileOpen}</p>
-        <h2>{t.contacts}</h2>
+        <h2 aria-label={t.contacts}>
+          {t.contacts}
+          {others.length > 1 && (
+            <button class="round" aria-label={t.newGroup} title={t.newGroup} onClick={() => choose(null)}><Icon name="plus" /></button>
+          )}
+        </h2>
         {people.length === 0 && <p class="contact">{t.nobodyElse}</p>}
         <ul role="list">
           {people.map((contact) => (
             <li key={contact.id}>
               <button class="contact" aria-current={contact === person || undefined} onClick={() => choose(contact.id)}>
                 <Portrait person={contact} />
-                <bdi>{contact.name}</bdi>
+                <bdi class="clip" title={contact.name}>{contact.name}</bdi>
                 {contact.unread > 0 && (
                   <span class="unread"><span class="spoken">{t.unread} </span>{contact.unread}</span>
                 )}
@@ -221,7 +228,12 @@ function Window({ home, refresh, missed }: {
           ))}
         </ul>
       </aside>
-      {person ? (
+      {creating ? (
+        <NewGroup device={home.device} people={others} created={async (id) => {
+          await refresh();
+          choose(id);
+        }} />
+      ) : person ? (
         <Thread key={`${person.id} ${home.run}`} home={home} person={person} outbox={outbox} refresh={refresh} missed={missed}
           call={() => phone.dial(person.id)} />
       ) : (
@@ -231,6 +243,61 @@ function Window({ home, refresh, missed }: {
         </section>
       )}
     </main>
+  );
+}
+
+function NewGroup({ device, people, created }: {
+  device: string;
+  people: Contact[];
+  created: (id: string) => Promise<void>;
+}) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // If an answer gets lost, the same choice finds the same group. Another choice is another group.
+  const last = useRef({ id: "", choice: "" });
+  const chosen = people.filter(({ id }) => picked.includes(id)).map(({ id }) => id);
+
+  const submit = async (event: TargetedSubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const group = { name: new FormData(form).get("name"), people: chosen };
+    const choice = JSON.stringify(group);
+    if (choice !== last.current.choice) last.current = { id: random(16), choice };
+    const { id } = last.current;
+    setBusy(true);
+    setFailed(false);
+    const answer = await ask(device, "/api/rooms", { id, ...group });
+    if (!form.isConnected) return;
+    if (typeof answer !== "string") return created(id);
+    setFailed(true);
+    setBusy(false);
+  };
+
+  return (
+    <section class="thread picker">
+      <header class="peer">
+        <button class="round" aria-label={t.back} title={t.back} onClick={() => history.back()}><Icon name="back" /></button>
+        <h1>{t.newGroup}</h1>
+      </header>
+      <form onSubmit={submit}>
+        <div class="entry">
+          <label for="group">{t.groupName}</label>
+          <input id="group" name="name" autocomplete="off" maxLength={40} readOnly={busy} />
+        </div>
+        <p class="hint" id="two">{t.pickTwo}</p>
+        {people.map((person) => (
+          <label key={person.id} class="contact">
+            <Portrait person={person} />
+            <bdi class="clip" title={person.name}>{person.name}</bdi>
+            <input type="checkbox" checked={chosen.includes(person.id)} disabled={busy}
+              onChange={({ currentTarget: { checked } }) => setPicked(checked ? [...chosen, person.id] : chosen.filter((id) => id !== person.id))} />
+          </label>
+        ))}
+        {failed && <p class="hint" role="alert"><Icon name="info" />{t.joinFailed}</p>}
+        <button disabled={busy || chosen.length < 2} aria-describedby="two">{t.createGroup}</button>
+      </form>
+    </section>
   );
 }
 

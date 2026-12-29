@@ -392,15 +392,18 @@ func TestBackupsOfOlderVersions(t *testing.T) {
 		}
 		return path
 	}
-	messages := `INSERT INTO rooms VALUES ('R', 'example.org', 'A P', 1);
+	messages := `INSERT INTO rooms (id, home, pair, created_at) VALUES ('R', 'example.org', 'A P', 1);
 		INSERT INTO members VALUES ('R', 'A', 0), ('R', 'P', 1);
 		INSERT INTO events (room_id, seq, sender_device_id, message_id, version, payload, committed_at)
 			VALUES ('R', 1, 'a', 'x', 1, 'Hello', 1), ('R', 2, 'p', 'y', 1, 'Hi', 2);`
 	calls := `INSERT INTO events VALUES ('R', 3, 'a', 'z', 0, '', 3, 'ended', 60);`
+	group := `INSERT INTO accounts VALUES ('M', 'example.org', 'Maria', 3);
+		INSERT INTO rooms VALUES ('G', 'example.org', NULL, 1, 'Family', 'A');
+		INSERT INTO members VALUES ('G', 'A', 0), ('G', 'P', 0), ('G', 'M', 0);`
 	for version, c := range map[int]struct {
 		more string
 		want Summary
-	}{1: {"", Summary{2, 0}}, 2: {messages, Summary{2, 2}}, 3: {messages + calls, Summary{2, 2}}} {
+	}{1: {"", Summary{2, 0}}, 2: {messages, Summary{2, 2}}, 3: {messages + calls, Summary{2, 2}}, 4: {messages + calls + group, Summary{3, 2}}} {
 		path := older(t, version, c.more)
 		before, _ := os.ReadFile(path)
 		file, elsewhere := filepath.Join(t.TempDir(), "family.db"), filepath.Join(t.TempDir(), "restored.db")
@@ -422,8 +425,11 @@ func TestBackupsOfOlderVersions(t *testing.T) {
 		r := opened(t, elsewhere)
 		if room, err := r.Direct("A", "P"); err != nil || version > 1 && room != "R" {
 			t.Errorf("schema %d: the conversation is %q, %v", version, room, err)
-		} else if events, err := r.Events(room, "A", -1); err != nil || len(events) != []int{0, 0, 2, 3}[version] {
+		} else if events, err := r.Events(room, "A", -1); err != nil || len(events) != []int{0, 0, 2, 3, 3}[version] {
 			t.Errorf("schema %d: %+v, %v", version, events, err)
+		}
+		if list, err := r.Contacts("P"); err != nil || version == 4 && (len(list) != 2 || list[0].Name != "Family" || len(list[0].Members) != 3) {
+			t.Errorf("schema %d: Peter sees %+v, %v", version, list, err)
 		}
 		devices := []Device{}
 		r.EachDevice(func(_ Person, d Device) { devices = append(devices, d) })

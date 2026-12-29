@@ -60,7 +60,9 @@ CREATE TABLE events ( -- append-only
 	UNIQUE (sender_device_id, message_id)
 ) STRICT;`, `
 ALTER TABLE events ADD COLUMN call TEXT; -- what became of a call, written by the server. NULL is a message
-ALTER TABLE events ADD COLUMN seconds INTEGER;`}
+ALTER TABLE events ADD COLUMN seconds INTEGER;`, `
+ALTER TABLE rooms ADD COLUMN name TEXT; -- of a group, which has no pair. Empty if nobody gave it one
+ALTER TABLE rooms ADD COLUMN created_by TEXT REFERENCES accounts (id); -- NULL for a pair`}
 
 // Create opens the household and starts a new one if the file is missing.
 func Create(path string) (*Store, error) {

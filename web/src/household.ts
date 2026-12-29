@@ -3,11 +3,27 @@ export interface Person {
   name: string;
 }
 
-export interface Contact extends Person {
-  /** The direct conversation, if there is one. */
+/** Somebody else. */
+interface Direct extends Person {
+  /** The conversation with them, if there is one. */
   room?: string;
   unread: number;
+  members?: undefined;
 }
+
+/** A conversation of several people. Its ID is that of its room and never the one of an account. */
+export interface Group {
+  id: string;
+  /** Without one, it is called after the others in it. */
+  name: string;
+  room: string;
+  unread: number;
+  /** Everybody, also oneself. */
+  members: Person[];
+}
+
+/** An entry of the contacts. Whoever has members is a group. */
+export type Contact = Direct | Group;
 
 /** A call as this device sees it. */
 export interface Ring {
@@ -56,7 +72,10 @@ export async function visit(): Promise<Visit> {
   const asked = performance.now();
   try {
     const response = await fetch("/api/home", { signal: AbortSignal.timeout(patience) });
-    if (response.ok) return { ...await response.json(), asked };
+    if (response.ok) {
+      const home: Omit<Home, "asked"> = await response.json();
+      return { ...home, people: home.people.map((contact) => called(contact, home.me)), asked };
+    }
     if (response.status === 401) return "outside";
     if (response.status === 410) return "signed-out";
   } catch {
@@ -64,6 +83,10 @@ export async function visit(): Promise<Visit> {
   }
   return "unreachable";
 }
+
+/** A group without a name gets the names of the others, so everybody sees another one. */
+const called = (contact: Contact, me: Person): Contact => !contact.members || contact.name ? contact
+  : { ...contact, name: contact.members.filter(({ id }) => id !== me.id).map(({ name }) => name).join(", ") };
 
 // Drawn once per page and never stored here. If an answer gets lost, the server recognises the repeated request.
 const session = random(32);

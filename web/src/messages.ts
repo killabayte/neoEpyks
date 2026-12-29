@@ -49,8 +49,10 @@ export function textOf({ version, payload }: { version: number; payload: string 
 
 export interface Pending {
   id: string;
-  /** Account of the other person. */
+  /** Account of the other person, or a group. */
   to: string;
+  /** Kept with the message: it must never go to a person instead, whatever the server knows when it is sent. */
+  group?: boolean;
   version: number;
   payload: string;
   at: number;
@@ -74,7 +76,7 @@ const prefix = "message:";
 export class Outbox {
   /** The last attempt did not get through. */
   stuck = false;
-  /** Half-written messages by person, gone with the page. */
+  /** Half-written messages by contact, gone with the page. */
   readonly drafts = new Map<string, string>();
   private sent: Pending[] = [];
   private run = "";
@@ -95,7 +97,7 @@ export class Outbox {
     this.run = run;
   }
 
-  /** The messages to a person that the history may not contain yet, the oldest first. */
+  /** The messages to a contact that the history may not contain yet, the oldest first. */
   to(person: Contact): Pending[] {
     return [...this.sent, ...this.stored()].filter(({ to, account }) => to === person.id && account === this.account);
   }
@@ -112,7 +114,7 @@ export class Outbox {
 
   write(person: Contact, text: string): void {
     this.store({
-      id: random(16), to: person.id, version: 1, payload: JSON.stringify({ text }), at: Date.now(),
+      id: random(16), to: person.id, group: person.members !== undefined, version: 1, payload: JSON.stringify({ text }), at: Date.now(),
       account: this.account, device: this.device, state: "pending",
     });
     this.changed();
@@ -169,13 +171,13 @@ export class Outbox {
   }
 
   private async send(message: Pending, again = true): Promise<Event | Failure> {
-    const { id, to, version, payload } = message;
-    // The first message of a conversation starts it.
-    const direct = await ask<{ room: string }>(this.device, "/api/direct", { account: to });
+    const { id, to, group, version, payload } = message;
+    // The first message to a person starts the conversation.
+    const direct = group ? { room: to } : await ask<{ room: string }>(this.device, "/api/direct", { account: to });
     if (typeof direct === "string") return direct;
     const answer = await ask<Event>(this.device, `/api/rooms/${direct.room}/events`, { id, version, payload });
     // Between the two requests a restored server can have started that does not know this conversation.
-    return answer === "refused" && again ? this.send(message, false) : answer;
+    return answer === "refused" && again && !group ? this.send(message, false) : answer;
   }
 
   private store(message: Pending): void {

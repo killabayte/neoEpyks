@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func joined(t *testing.T, s *Store, name, account string) Session {
@@ -162,6 +163,165 @@ func TestTheOrderHasNoGaps(t *testing.T) {
 		if got := read(after); !reflect.DeepEqual(got, want) {
 			t.Errorf("after %d: %v", after, got)
 		}
+	}
+}
+
+func TestAGroupReadsOneHistory(t *testing.T) {
+	s, _ := household(t)
+	anna, peter, maria, eve := joined(t, s, "Anna", ""), joined(t, s, "Peter", ""), joined(t, s, "Maria", ""), joined(t, s, "Eve", "")
+	const room = "00000000000000000000000000000001"
+	members, err := s.Group(room, anna.ID, " Family ", []string{peter.ID, maria.ID})
+	if err != nil || len(members) != 3 {
+		t.Fatalf("Group = %v, %v", members, err)
+	}
+	const each = 30
+	var all sync.WaitGroup
+	for _, who := range []Session{anna, peter, maria} {
+		all.Go(func() {
+			for i := range each {
+				if _, concerns, err := s.Send(room, who, text(i, who.Name)); err != nil || !slices.Equal(slices.Sorted(slices.Values(concerns)), members) {
+					t.Errorf("Send = %v, %v", concerns, err)
+				}
+			}
+		})
+	}
+	all.Wait()
+
+	history, err := s.Events(room, anna.ID, 0)
+	if err != nil || len(history) != 3*each {
+		t.Fatalf("Anna reads %d messages, %v", len(history), err)
+	}
+	for i, e := range history {
+		if e.Seq != int64(i+1) {
+			t.Fatalf("message %d has the place %d", i+1, e.Seq)
+		}
+	}
+	for _, who := range []Session{peter, maria} {
+		if got, err := s.Events(room, who.ID, 0); err != nil || !reflect.DeepEqual(got, history) {
+			t.Errorf("%s reads something else, %v", who.Name, err)
+		}
+	}
+
+	if got, err := s.Events(room, eve.ID, 0); !errors.Is(err, ErrNoRoom) || got != nil {
+		t.Errorf("Eve reads %v, %v", got, err)
+	}
+	if _, concerns, err := s.Send(room, eve, text(1, "Hello")); !errors.Is(err, ErrNoRoom) || concerns != nil {
+		t.Errorf("Eve writes: %v, %v", concerns, err)
+	}
+	if _, err := s.See(room, eve.ID, 1); !errors.Is(err, ErrNoRoom) {
+		t.Errorf("Eve marks: %v", err)
+	}
+	for _, c := range contacts(t, s, eve) {
+		if c.Members != nil || c.Room != "" {
+			t.Errorf("Eve learns of a group: %+v", c)
+		}
+	}
+}
+
+func TestAGroupIsMadeOnce(t *testing.T) {
+	s, _ := household(t)
+	anna, peter, maria, oleg := joined(t, s, "Anna", ""), joined(t, s, "Peter", ""), joined(t, s, "Maria", ""), joined(t, s, "Oleg", "")
+	const room = "00000000000000000000000000000001"
+	for _, others := range [][]string{{peter.ID, maria.ID}, {maria.ID, peter.ID}} { // the answer got lost
+		if _, err := s.Group(room, anna.ID, "Family", others); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, c := range map[string]struct {
+		creator, name string
+		others        []string
+	}{
+		"creator": {peter.ID, "Family", []string{anna.ID, maria.ID}},
+		"name":    {anna.ID, "Friends", []string{peter.ID, maria.ID}},
+		"members": {anna.ID, "Family", []string{peter.ID, oleg.ID}},
+		"size":    {anna.ID, "Family", []string{peter.ID, maria.ID, oleg.ID}},
+	} {
+		if _, err := s.Group(room, c.creator, c.name, c.others); !errors.Is(err, ErrConflict) {
+			t.Errorf("another %s under the same ID: %v", what, err)
+		}
+	}
+	if _, err := s.Group(direct(t, s, anna, peter), anna.ID, "", []string{peter.ID, maria.ID}); !errors.Is(err, ErrConflict) {
+		t.Errorf("a pair became a group: %v", err)
+	}
+
+	many := []string{}
+	for i := range MaxGroup {
+		many = append(many, joined(t, s, fmt.Sprint("Guest ", i), "").ID)
+	}
+	for i, c := range []struct {
+		name   string
+		others []string
+		want   error
+	}{
+		{"", nil, ErrMembers},
+		{"", []string{peter.ID}, ErrMembers},
+		{"", []string{peter.ID, peter.ID}, ErrMembers},
+		{"", []string{peter.ID, anna.ID}, ErrMembers},
+		{"", many, ErrMembers},
+		{"", []string{peter.ID, "nobody"}, ErrNoAccount},
+		{strings.Repeat("a", 41), []string{peter.ID, maria.ID}, ErrName},
+		{"a\nb", []string{peter.ID, maria.ID}, ErrName},
+		{"", many[1:], nil},
+		{"  ", []string{peter.ID, maria.ID}, nil},
+	} {
+		id := fmt.Sprintf("%032x", 100+i)
+		if _, err := s.Group(id, anna.ID, c.name, c.others); !errors.Is(err, c.want) {
+			t.Errorf("group %d: %v, want %v", i, err, c.want)
+		}
+		if _, err := s.Events(id, anna.ID, 0); (err == nil) != (c.want == nil) {
+			t.Errorf("group %d: half of it stayed, %v", i, err)
+		}
+	}
+}
+
+func TestGroupsAmongTheContacts(t *testing.T) {
+	s, _ := household(t)
+	anna, peter, maria := joined(t, s, "Anna", ""), joined(t, s, "Peter", ""), joined(t, s, "Maria", "")
+	if _, err := s.db.Exec("UPDATE accounts SET created_at = created_at + rowid"); err != nil {
+		t.Fatal(err)
+	}
+	const room = "00000000000000000000000000000001"
+	if _, err := s.Group(room, anna.ID, "", []string{maria.ID, peter.ID}); err != nil {
+		t.Fatal(err)
+	}
+	everybody := []Person{anna.Person, peter.Person, maria.Person}
+	want := []Contact{
+		{Person: Person{ID: room}, Room: room, Members: everybody}, // new, so on top
+		{Person: anna.Person},
+		{Person: maria.Person},
+	}
+	if got := contacts(t, s, peter); !reflect.DeepEqual(got, want) {
+		t.Errorf("Peter sees %+v, want %+v", got, want)
+	}
+
+	if _, err := s.db.Exec("UPDATE rooms SET created_at = created_at - 1"); err != nil {
+		t.Fatal(err)
+	}
+	pair := direct(t, s, peter, maria)
+	for i, where := range []string{room, room, pair} {
+		if _, _, err := s.Send(where, maria, text(i, "Hello")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if err := s.Revoke(anna.Device); err != nil { // leaves the contacts, stays in the group
+		t.Fatal(err)
+	}
+	want = []Contact{
+		{Person: maria.Person, Room: pair, Unread: 1},
+		{Person: Person{ID: room}, Room: room, Unread: 2, Members: everybody},
+	}
+	if got := contacts(t, s, peter); !reflect.DeepEqual(got, want) {
+		t.Errorf("Peter sees %+v, want %+v", got, want)
+	}
+	if _, err := s.See(room, peter.ID, 2); err != nil {
+		t.Error(err)
+	}
+	if got := contacts(t, s, peter)[1].Unread; got != 0 {
+		t.Errorf("read, but %d are unread", got)
+	}
+	if got := contacts(t, s, maria)[1]; got.ID != room || got.Unread != 0 {
+		t.Errorf("Maria's own messages are news to her: %+v", got)
 	}
 }
 

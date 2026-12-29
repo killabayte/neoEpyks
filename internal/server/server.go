@@ -28,6 +28,7 @@ func New(client fs.FS, household *store.Store, livekit *url.URL, keys media.Keys
 	mux.HandleFunc("GET /api/home", people.signedIn(people.home))
 	mux.HandleFunc("GET /api/ws", people.asDevice(people.live))
 	mux.HandleFunc("POST /api/direct", people.asDevice(people.direct))
+	mux.HandleFunc("POST /api/rooms", people.asDevice(people.group))
 	mux.HandleFunc("GET /api/rooms/{room}/events", people.asDevice(people.events))
 	mux.HandleFunc("POST /api/rooms/{room}/events", people.asDevice(people.send))
 	mux.HandleFunc("POST /api/rooms/{room}/seen", people.asDevice(people.see))

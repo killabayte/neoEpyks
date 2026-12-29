@@ -3,7 +3,9 @@ package store
 import (
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -13,14 +15,20 @@ const PageSize = 100
 
 var (
 	ErrNoRoom   = errors.New("there is no such conversation for this person")
-	ErrConflict = errors.New("the message ID was used for something else")
+	ErrConflict = errors.New("the ID was used for something else")
+	ErrMembers  = errors.New("a group has 3 to 15 different people")
 )
 
-// Contact is somebody else as one person sees them.
+// MaxGroup is the most people in one conversation.
+const MaxGroup = 15
+
+// Contact is somebody else, or a group, as one person sees them. Whoever has members is a group, and its ID is that of
+// its room. It looks different from every account: a browser draws the one, the server the other.
 type Contact struct {
 	Person
-	Room   string `json:"room,omitempty"` // the direct conversation, if there is one
-	Unread int    `json:"unread"`
+	Room    string   `json:"room,omitempty"` // the direct conversation, if there is one
+	Unread  int      `json:"unread"`
+	Members []Person `json:"members,omitempty"` // everybody, also the one who asks
 }
 
 // Message is what a device sends. Nobody but the clients looks into the payload.
@@ -41,20 +49,28 @@ type Event struct {
 	Seconds int    `json:"seconds,omitempty"`
 }
 
-// Contacts returns everybody that a person can write to or has a conversation with, the latest conversation first.
+// Contacts returns everybody that a person can write to or has a conversation with, and their groups, the latest
+// conversation first. A new group counts as one.
 func (s *Store) Contacts(account string) ([]Contact, error) {
 	rows, err := s.db.Query(`
-		SELECT a.id, a.name, COALESCE(r.id, ''),
-			(SELECT COUNT(*) FROM events e JOIN devices d ON d.id = e.sender_device_id
-				WHERE e.room_id = r.id AND e.seq > m.seen_seq AND d.account_id != ?1
-					AND (e.call IS NULL OR e.call NOT IN ('ended', 'declined')))
-		FROM accounts a
-		LEFT JOIN rooms r ON r.pair = min(a.id, ?1) || ' ' || max(a.id, ?1)
-		LEFT JOIN members m ON m.room_id = r.id AND m.account_id = ?1
-		LEFT JOIN events last ON last.room_id = r.id AND last.seq = (SELECT MAX(seq) FROM events WHERE room_id = r.id)
-		WHERE a.id != ?1 AND (last.seq IS NOT NULL
+		WITH mine AS (
+			SELECT r.id, r.pair, r.name, r.created_at,
+				(SELECT MAX(committed_at) FROM events WHERE room_id = r.id) AS latest,
+				(SELECT COUNT(*) FROM events e JOIN devices d ON d.id = e.sender_device_id
+					WHERE e.room_id = r.id AND e.seq > m.seen_seq AND d.account_id != ?1
+						AND (e.call IS NULL OR e.call NOT IN ('ended', 'declined'))) AS unread
+			FROM members m JOIN rooms r ON r.id = m.room_id WHERE m.account_id = ?1)
+		SELECT a.id, a.name, COALESCE(r.id, ''), COALESCE(r.unread, 0), 'null', r.latest AS latest, a.created_at AS since
+		FROM accounts a LEFT JOIN mine r ON r.pair = min(a.id, ?1) || ' ' || max(a.id, ?1)
+		WHERE a.id != ?1 AND (r.latest IS NOT NULL
 			OR EXISTS (SELECT 1 FROM devices WHERE account_id = a.id AND revoked_at IS NULL))
-		ORDER BY last.committed_at DESC NULLS LAST, a.created_at, a.id`, account)
+		UNION ALL
+		SELECT r.id, r.name, r.id, r.unread,
+			(SELECT json_group_array(json_object('id', a.id, 'name', a.name) ORDER BY a.created_at, a.id)
+				FROM members m JOIN accounts a ON a.id = m.account_id WHERE m.room_id = r.id),
+			COALESCE(r.latest, r.created_at * 1000), r.created_at
+		FROM mine r WHERE r.pair IS NULL
+		ORDER BY latest DESC NULLS LAST, since, 1`, account)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +78,12 @@ func (s *Store) Contacts(account string) ([]Contact, error) {
 	contacts := []Contact{}
 	for rows.Next() {
 		var c Contact
-		if err := rows.Scan(&c.ID, &c.Name, &c.Room, &c.Unread); err != nil {
+		var members []byte
+		var latest, since sql.NullInt64 // only for the order
+		if err := rows.Scan(&c.ID, &c.Name, &c.Room, &c.Unread, &members, &latest, &since); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(members, &c.Members); err != nil {
 			return nil, err
 		}
 		contacts = append(contacts, c)
@@ -97,6 +118,48 @@ func (s *Store) Direct(account, other string) (string, error) {
 		return err
 	})
 	return room, err
+}
+
+// Group starts a conversation of several people under the ID that the browser of its creator drew. The same request again
+// changes nothing. members are all its accounts.
+func (s *Store) Group(room, creator, name string, others []string) (members []string, err error) {
+	if name = strings.TrimSpace(name); name != "" && !validName(name) {
+		return nil, ErrName
+	}
+	members = append([]string{creator}, others...)
+	slices.Sort(members)
+	if len(members) < 3 || len(members) > MaxGroup || len(slices.Compact(slices.Clone(members))) != len(members) {
+		return nil, ErrMembers
+	}
+	err = s.write(func(tx *sql.Tx) error {
+		var by, before, with string
+		err := tx.QueryRow(`SELECT COALESCE(created_by, ''), COALESCE(name, ''),
+			(SELECT group_concat(account_id, ' ' ORDER BY account_id) FROM members WHERE room_id = id)
+			FROM rooms WHERE id = ?`, room).Scan(&by, &before, &with)
+		if err == nil {
+			if by != creator || before != name || with != strings.Join(members, " ") {
+				return ErrConflict
+			}
+			return nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO rooms (id, home, name, created_by, created_at)
+			SELECT ?, home, ?, id, ? FROM accounts WHERE id = ?`, room, name, time.Now().Unix(), creator); err != nil {
+			return err
+		}
+		for _, account := range members {
+			result, err := tx.Exec("INSERT INTO members (room_id, account_id) SELECT ?, id FROM accounts WHERE id = ?", room, account)
+			if err != nil {
+				return err
+			}
+			if n, err := result.RowsAffected(); err != nil || n == 0 {
+				return errors.Join(err, ErrNoAccount)
+			}
+		}
+		return nil
+	})
+	return members, err
 }
 
 // Send appends a message to a conversation. When it returns without an error, the message is on the disk. The same

@@ -221,6 +221,15 @@ export function initials(name: string) {
 /** The colour belongs to the person, wherever they are shown. */
 export const tint = ({ id }: Account) => `tint-${id.charCodeAt(0) % 3}`;
 
+/** A group: the first three people in it. */
+export function Trio({ members }: { members: Account[] }) {
+  return (
+    <span class="portrait trio" aria-hidden="true">
+      {members.slice(0, 3).map((person) => <i key={person.id} class={tint(person)}>{Array.from(initials(person.name))[0]}</i>)}
+    </span>
+  );
+}
+
 /** In a call the ID of a person belongs to their device. */
 function Caller({ person, account }: { person: Person; account: Account }) {
   return (
