@@ -2,12 +2,12 @@ import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Contact, Home, Person } from "./household";
 import { ask, isSame, textOf, type Event, type Outbox, type Pending } from "./messages";
-import { Answer, Icon, initials, tint } from "./screens";
+import { Answer, Icon, Trio, initials, tint } from "./screens";
 import { language, t } from "./texts";
 
 const page = 100; // as the server
 
-/** The conversation with one person. */
+/** The conversation with one person or a group. */
 export function Thread({ home, person, outbox, refresh, missed, call }: {
   home: Home;
   person: Contact;
@@ -82,33 +82,44 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
     const now = dayOf(at);
     return now !== day && <li class="day">{day = now}</li>;
   };
+  const line = (event: Event, i: number) => {
+    const mine = event.from === me.id;
+    if (event.call) return <CallLine event={event} mine={mine} />;
+    if (mine || !person.members) return <Bubble message={event} person={mine ? undefined : person} />;
+    // Several messages in a row carry one portrait and one name.
+    const before = events[i - 1];
+    const next = before && !before.call && before.from === event.from && dayOf(before.at) === dayOf(event.at);
+    return <Bubble message={event} person={person.members.find(({ id }) => id === event.from)} run={next ? "next" : "first"} />;
+  };
+  const names = person.members?.filter(({ id }) => id !== me.id).concat(me).map(({ name }) => name).join(", ");
 
   return (
     <section class="thread">
       <header class="peer">
         <button class="round back" aria-label={t.back} title={t.back} onClick={() => history.back()}><Icon name="back" /></button>
         <Portrait person={person} />
-        <h1><bdi>{person.name}</bdi></h1>
-        {!home.call && <Answer label={t.call} act={call} />}
+        {person.members ? (
+          <details class="group">
+            <summary>
+              <h1 class="clip"><bdi>{person.name}</bdi></h1>
+              <span class="clip">{names}</span>
+            </summary>
+          </details>
+        ) : <h1><bdi>{person.name}</bdi></h1>}
+        {!home.call && !person.members && <Answer label={t.call} act={call} />}
       </header>
       <div class="history" tabIndex={0} role="region" aria-label={t.history} ref={list} onScroll={see}>
         <ol role="list">
           {failed && <li class="notice"><Icon name="network" />{t.noHistory}<button onClick={refresh}>{t.retry}</button></li>}
           {first > 1 && <li class="notice"><button onClick={() => queue(earlier)}>{t.earlier}</button></li>}
-          {events.map((event) => (
-            <Fragment key={event.seq}>
-              {separator(event.at)}
-              {event.call ? <CallLine event={event} mine={event.from === me.id} />
-                : <Bubble message={event} person={event.from === me.id ? undefined : person} />}
-            </Fragment>
-          ))}
+          {events.map((event, i) => <Fragment key={event.seq}>{separator(event.at)}{line(event, i)}</Fragment>)}
           {own.map((message) => (
             <Fragment key={message.id}>
               {separator(message.at)}
               <Bubble message={message}>
                 {message.state === "pending" && outbox.stuck && <small>{t.notSentYet}</small>}
                 {message.state === "refused" && (
-                  <small>{t.notSent}<button onClick={() => outbox.discard(message.id)}>{t.discard}</button></small>
+                  <small>{t.notSent}<button onClick={() => outbox.discard(message)}>{t.discard}</button></small>
                 )}
               </Bubble>
             </Fragment>
@@ -144,17 +155,21 @@ function CallLine({ event, mine }: { event: Event; mine: boolean }) {
   );
 }
 
-/** Written by the given person, or by oneself. */
-function Bubble({ message, person, children }: {
+/** Written by the given person, or by oneself. run: in a group, whether it is the first of several from this person. */
+function Bubble({ message, person, run, children }: {
   message: Event | Pending;
   person?: Person;
+  run?: "first" | "next";
   children?: preact.ComponentChildren;
 }) {
   const state = "state" in message && message.state !== "sent" ? ` ${message.state}` : "";
   return (
-    <li class={(person ? "incoming" : "outgoing") + state} data-seq={message.seq}>
-      {person && <Portrait person={person} />}
-      <p>{textOf(message) ?? <em>{t.unknownMessage}</em>}</p>
+    <li class={(person ? "incoming" : "outgoing") + state + (run === "next" ? " next" : "")} data-seq={message.seq}>
+      {person && run !== "next" && <Portrait person={person} />}
+      <p>
+        {run && <bdi class={run === "first" ? "author" : "spoken"}>{person?.name}</bdi>}
+        {textOf(message) ?? <em>{t.unknownMessage}</em>}
+      </p>
       <time dateTime={new Date(message.at).toISOString()}>{clock.format(message.at)}</time>
       {children}
     </li>
@@ -162,7 +177,7 @@ function Bubble({ message, person, children }: {
 }
 
 function Composer({ person, drafts, send }: {
-  person: Person;
+  person: Contact;
   drafts: Map<string, string>;
   send: (text: string) => void;
 }) {
@@ -197,7 +212,8 @@ function Composer({ person, drafts, send }: {
   );
 }
 
-export function Portrait({ person }: { person: Person }) {
+export function Portrait({ person }: { person: Person | Contact }) {
+  if ("members" in person && person.members) return <Trio members={person.members} />;
   return <span class={`portrait ${tint(person)}`} aria-hidden="true">{initials(person.name)}</span>;
 }
 

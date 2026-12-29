@@ -13,7 +13,7 @@ import (
 
 const maxPayload = 16 << 10
 
-// What the browsers draw themselves: the IDs of messages and of open pages.
+// What the browsers draw themselves: the IDs of messages, of groups and of open pages.
 var randomID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // direct finds or starts the conversation with one person.
@@ -24,6 +24,26 @@ func (p people) direct(w http.ResponseWriter, r *http.Request, me store.Session)
 	}
 	room, err := p.store.Direct(me.ID, body.Account)
 	answer(w, map[string]string{"room": room}, err)
+}
+
+// group starts a conversation of several people.
+func (p people) group(w http.ResponseWriter, r *http.Request, me store.Session) {
+	var body struct {
+		ID, Name string
+		People   []string // the others
+	}
+	if !read(w, r, &body) {
+		return
+	}
+	if !randomID.MatchString(body.ID) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	members, err := p.store.Group(body.ID, me.ID, body.Name, body.People)
+	if err == nil {
+		p.hub.tell(func(account string) bool { return slices.Contains(members, account) })
+	}
+	answer(w, struct{}{}, err)
 }
 
 func (p people) send(w http.ResponseWriter, r *http.Request, me store.Session) {
@@ -84,6 +104,8 @@ func answer(w http.ResponseWriter, body any, err error) {
 		w.WriteHeader(http.StatusNotFound)
 	case errors.Is(err, store.ErrConflict), errors.Is(err, errElsewhere), errors.Is(err, errOtherTurn):
 		w.WriteHeader(http.StatusConflict)
+	case errors.Is(err, store.ErrName), errors.Is(err, store.ErrMembers):
+		w.WriteHeader(http.StatusUnprocessableEntity)
 	case err != nil:
 		fail(w, "conversation", err)
 	default:

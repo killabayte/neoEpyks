@@ -49,8 +49,10 @@ export function textOf({ version, payload }: { version: number; payload: string 
 
 export interface Pending {
   id: string;
-  /** Account of the other person. */
+  /** Account of the other person, or a group. */
   to: string;
+  /** Kept with the message: it must never go to a person instead, whatever the server knows when it is sent. */
+  group?: boolean;
   version: number;
   payload: string;
   at: number;
@@ -65,7 +67,9 @@ export interface Pending {
 export const isSame = (event: Event, message: Pending) => event.id === message.id && event.from === message.account &&
   event.version === message.version && event.payload === message.payload;
 
-const prefix = "message:";
+/** A page from before there were groups can still be open. It would ask for a person with the ID of the group, so it must not find these. */
+const prefixes = ["message:", "group:"] as const;
+const keyOf = ({ id, group }: Pending) => prefixes[group ? 1 : 0] + id;
 
 /**
  * Messages on their way to the server. Each has its own entry in the storage of the browser, so they survive a reload
@@ -74,7 +78,7 @@ const prefix = "message:";
 export class Outbox {
   /** The last attempt did not get through. */
   stuck = false;
-  /** Half-written messages by person, gone with the page. */
+  /** Half-written messages by contact, gone with the page. */
   readonly drafts = new Map<string, string>();
   private sent: Pending[] = [];
   private run = "";
@@ -83,7 +87,7 @@ export class Outbox {
 
   constructor(private account: string, private device: string, private changed: () => void, private arrived: () => void) {
     for (const message of this.stored()) {
-      if (message.account !== account) localStorage.removeItem(prefix + message.id);
+      if (message.account !== account) localStorage.removeItem(keyOf(message));
       // The server would not recognise a repetition from another device. The person decides.
       else if (message.device !== device) this.store({ ...message, state: "refused" });
     }
@@ -95,7 +99,7 @@ export class Outbox {
     this.run = run;
   }
 
-  /** The messages to a person that the history may not contain yet, the oldest first. */
+  /** The messages to a contact that the history may not contain yet, the oldest first. */
   to(person: Contact): Pending[] {
     return [...this.sent, ...this.stored()].filter(({ to, account }) => to === person.id && account === this.account);
   }
@@ -106,21 +110,21 @@ export class Outbox {
     const last = history.at(-1)?.seq ?? 0;
     this.sent = this.sent.filter(({ to, seq }) => to !== person.id || seq! > last);
     for (const message of this.to(person)) {
-      if (history.some((event) => isSame(event, message))) localStorage.removeItem(prefix + message.id);
+      if (history.some((event) => isSame(event, message))) localStorage.removeItem(keyOf(message));
     }
   }
 
   write(person: Contact, text: string): void {
     this.store({
-      id: random(16), to: person.id, version: 1, payload: JSON.stringify({ text }), at: Date.now(),
+      id: random(16), to: person.id, group: person.members !== undefined, version: 1, payload: JSON.stringify({ text }), at: Date.now(),
       account: this.account, device: this.device, state: "pending",
     });
     this.changed();
     void this.flush();
   }
 
-  discard(id: string): void {
-    localStorage.removeItem(prefix + id);
+  discard(message: Pending): void {
+    localStorage.removeItem(keyOf(message));
     this.changed();
   }
 
@@ -139,7 +143,7 @@ export class Outbox {
       const { run } = this;
       const answer = await this.send(message);
       if (run !== this.run) continue; // this one may not know the message
-      if (answer === "unreachable" && !localStorage.getItem(prefix + message.id)) continue; // the history had it already
+      if (answer === "unreachable" && !localStorage.getItem(keyOf(message))) continue; // the history had it already
       this.stuck = answer === "unreachable";
       if (answer === "unreachable") {
         this.timer = window.setTimeout(() => this.flush(), 5000);
@@ -151,9 +155,9 @@ export class Outbox {
       }
       if (answer === "refused") {
         // Unless somebody deleted it meanwhile, or signed in here instead.
-        if (localStorage.getItem(prefix + message.id)) this.store({ ...message, state: "refused" });
+        if (localStorage.getItem(keyOf(message))) this.store({ ...message, state: "refused" });
       } else {
-        localStorage.removeItem(prefix + message.id);
+        localStorage.removeItem(keyOf(message));
         this.sent.push({ ...message, at: answer.at, seq: answer.seq, state: "sent" });
         news = true;
       }
@@ -169,21 +173,21 @@ export class Outbox {
   }
 
   private async send(message: Pending, again = true): Promise<Event | Failure> {
-    const { id, to, version, payload } = message;
-    // The first message of a conversation starts it.
-    const direct = await ask<{ room: string }>(this.device, "/api/direct", { account: to });
+    const { id, to, group, version, payload } = message;
+    // The first message to a person starts the conversation.
+    const direct = group ? { room: to } : await ask<{ room: string }>(this.device, "/api/direct", { account: to });
     if (typeof direct === "string") return direct;
     const answer = await ask<Event>(this.device, `/api/rooms/${direct.room}/events`, { id, version, payload });
     // Between the two requests a restored server can have started that does not know this conversation.
-    return answer === "refused" && again ? this.send(message, false) : answer;
+    return answer === "refused" && again && !group ? this.send(message, false) : answer;
   }
 
   private store(message: Pending): void {
-    localStorage.setItem(prefix + message.id, JSON.stringify(message));
+    localStorage.setItem(keyOf(message), JSON.stringify(message));
   }
 
   private stored(): Pending[] {
-    return Object.keys(localStorage).filter((key) => key.startsWith(prefix))
+    return Object.keys(localStorage).filter((key) => prefixes.some((prefix) => key.startsWith(prefix)))
       .map((key) => JSON.parse(localStorage.getItem(key)!) as Pending)
       .sort((a, b) => a.at - b.at);
   }

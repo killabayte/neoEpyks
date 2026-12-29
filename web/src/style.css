@@ -244,6 +244,8 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
   text-transform: uppercase;
   border-bottom: 1px solid #bcdbe6;
 }
+.contacts h2:has(button) { display: flex; align-items: center; justify-content: space-between; padding-block: 4px; }
+.contacts h2 .round { --disc: 36px; }
 
 .contacts h2::after {
   content: "";
@@ -268,11 +270,11 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 }
 
 .contact .portrait { font-size: 1.2rem; background: #aeddef; }
-.contact .tint-1, .peer .tint-1, .history .tint-1, .avatar.tint-1 { color: #244478; background: #ccdff8; }
-.contact .tint-2, .peer .tint-2, .history .tint-2, .avatar.tint-2 { color: #305163; background: #d7e8ef; }
+.contact .tint-1, .peer .tint-1, .history .tint-1, .avatar.tint-1, .trio .tint-1 { color: #244478; background: #ccdff8; }
+.contact .tint-2, .peer .tint-2, .history .tint-2, .avatar.tint-2, .trio .tint-2 { color: #305163; background: #d7e8ef; }
 .contact[aria-current] { background: #c7ecfc; font-weight: 500; }
 .contact:focus-visible, .history:focus-visible { outline-offset: -3px; }
-.unread { position: relative; margin-left: auto; font-weight: 600; color: #9b4600; }
+.unread { flex: none; position: relative; margin-left: auto; font-weight: 600; color: #9b4600; }
 /* In the open conversation most messages are read as they arrive. */
 .contact[aria-current] .unread { animation: unread 0s 1s backwards; }
 @keyframes unread { from { visibility: hidden; } }
@@ -280,6 +282,23 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 @media (hover: hover) {
   .contacts .contact:hover { background: #ddf5fd; }
 }
+
+/* A group: three small portraits in the place of one */
+.portrait.trio { background: transparent; }
+.trio i {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 58%;
+  height: 58%;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px #f4fcfe;
+  background: #aeddef;
+  font: 500 .56em/1 "Segoe UI", system-ui, sans-serif;
+}
+.trio i:first-child { top: 0; left: 21%; }
+.trio i:nth-child(2) { bottom: 0; left: 0; }
+.trio i:nth-child(3) { bottom: 0; right: 0; }
 
 .empty {
   display: flex;
@@ -354,6 +373,42 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
   overflow: hidden;
 }
 .direct h1 { -webkit-line-clamp: 1; }
+.clip, .peer h1.clip { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* One press on the head of a group shows everybody in it. */
+.group { min-width: 0; max-height: 40dvh; overflow: auto; }
+.group summary {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  align-content: center;
+  column-gap: .8rem;
+  min-height: 48px;
+  cursor: pointer;
+}
+.group summary::after {
+  content: "";
+  grid-area: 1 / 2;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  margin: -4px 4px 0 0;
+  border: solid #007fae;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.group[open] summary::after { margin-top: 4px; transform: rotate(225deg); }
+.group .clip { grid-column: 1; }
+.group span { grid-column: 1 / -1; color: #48606d; font-size: .865rem; }
+.peer .group[open] .clip { white-space: normal; }
+
+/* A new group. The whole row is the box to tick. */
+.picker form { flex: 1; min-height: 0; overflow: auto; padding: 0 18px; }
+.picker .entry { margin: 1.35rem 0 0; }
+.picker .contact { min-height: 52px; padding: 4px; cursor: pointer; }
+.picker .contact:has(:checked) { background: #ddf5fd; }
+.picker input[type="checkbox"] { flex: none; margin-left: auto; width: 24px; height: 24px; accent-color: #007fae; }
+.picker form > button { position: sticky; bottom: 0; width: 100%; min-height: 52px; margin-top: 12px; }
+.picker form > button:disabled { background: #d7e8ef; color: #48606d; cursor: default; }
 
 .history, .composer {
   --side: max(5cqw, (100cqw - 56rem) / 2);
@@ -378,7 +433,7 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
   line-height: 1.4;
 }
 
-.history li + li { margin-top: 1.1rem; }
+.history li + li:not(.next) { margin-top: 1.1rem; }
 .history .day { display: block; color: #00749f; text-align: center; font-size: .95rem; }
 .history .portrait { font-size: 1.06rem; }
 .history time {
@@ -403,6 +458,9 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 }
 .incoming p::before { left: -3px; }
 .outgoing p::after { right: -3px; }
+.author { display: block; font-size: .88rem; font-weight: 600; color: #005575; }
+.history .next { margin-top: 3px; }
+.next p::before { display: none; }
 
 .pending p { opacity: .65; }
 .refused p { background: #fbe4e6; }
@@ -462,7 +520,7 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
   .history .event { grid-template-columns: 28px minmax(0, 1fr) 54px; }
   .history .portrait { display: none; }
   .history p { padding-inline: 10px; }
-  .history li + li { margin-top: .85rem; }
+  .history li + li:not(.next) { margin-top: .85rem; }
   .incoming p { margin-right: 24px; }
   .outgoing p { margin-left: 24px; }
   .composer { padding: .6rem var(--side); border-top: 1px solid #bcdbe6; }
