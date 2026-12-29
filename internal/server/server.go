@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"io/fs"
 	"log"
@@ -55,12 +56,19 @@ func (p people) signalling(next http.Handler) func(http.ResponseWriter, *http.Re
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		call, participant, err := p.calls.media.Read(grants[0])
-		if err != nil || !p.calls.admits(me, call, participant) {
+		var place context.Context
+		if call, participant, err := p.calls.media.Read(grants[0]); err == nil {
+			place = p.calls.admits(me, call, participant)
+		}
+		if place == nil {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, r)
+		// Whoever loses the place loses this connection as well, also while LiveKit has not answered yet.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(place, cancel)()
+		next.ServeHTTP(w, r.WithContext(ctx))
 	}
 }
 
@@ -73,8 +81,10 @@ func signallingProxy(livekit *url.URL) http.Handler {
 			r.Out.Header.Del("Authorization") // would count more than the grant that was looked at
 		},
 		// The request URL carries the grant, so it is never logged.
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			log.Print("LiveKit does not answer")
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
+			if r.Context().Err() == nil {
+				log.Print("LiveKit does not answer")
+			}
 			w.WriteHeader(http.StatusBadGateway)
 		},
 	}

@@ -38,6 +38,8 @@ export interface Ring {
   rings: boolean;
   /** Somebody answered. */
   answered: boolean;
+  /** Which stay of a window in the call this is. Whoever takes the call from that window or ends it there names it. */
+  place?: string;
   /** The window of this device that holds it. */
   page?: string;
   /** The last screen that somebody showed in it, empty at first. */

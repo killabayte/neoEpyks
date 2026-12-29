@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"time"
@@ -72,19 +71,8 @@ func (k Keys) Read(grant string) (room, participant string, err error) {
 	return c.Video.Room, c.Subject, err
 }
 
-// Remove throws a participant out of a call that goes on. They can still be on their way in, so it asks more than once.
-func (s Server) Remove(room, participant string) {
-	var failed error
-	for _, pause := range []time.Duration{0, time.Second, 4 * time.Second, 10 * time.Second} {
-		time.Sleep(pause)
-		failed = s.remove(room, participant)
-	}
-	if failed != nil {
-		log.Printf("LiveKit does not remove a participant: %v", failed)
-	}
-}
-
-func (s Server) remove(room, participant string) error {
+// Remove throws a participant out of a call that goes on. It is no error if there is none.
+func (s Server) Remove(room, participant string) error {
 	now := time.Now()
 	access, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"iss": s.Key, "nbf": now.Add(-10 * time.Second).Unix(), "exp": now.Add(GrantLifetime).Unix(),

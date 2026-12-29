@@ -121,6 +121,15 @@ func (h *household) current(name string) *callView {
 	return home.Call
 }
 
+// place is what the pages of a device know about the window that holds its call.
+func (h *household) place(name string) string {
+	h.t.Helper()
+	if view := h.current(name); view != nil {
+		return view.Place
+	}
+	return ""
+}
+
 // lines are the calls in the conversation of two people, and how many of them are news for each.
 func (h *household) lines(one, two string) string {
 	h.t.Helper()
@@ -561,7 +570,7 @@ func TestASideThatIsGoneEndsTheCall(t *testing.T) {
 	view, _ = h.call("a1", "b2")
 	h.act("b2", view.ID, "answer")
 	h.act("a1", view.ID, "join")
-	if code := h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]any{"page": pageOf("ff"), "from": pageOf("b2")}, nil); code != 200 {
+	if code := h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]any{"page": pageOf("ff"), "from": h.place("b2")}, nil); code != 200 {
 		t.Fatalf("taking over: %d", code)
 	}
 	time.Sleep(600 * time.Millisecond)
@@ -599,8 +608,8 @@ func TestWindows(t *testing.T) {
 			t.Fatalf("%s: %d", what, code)
 		}
 	}
-	fail := func(page string) {
-		h.ask("a1", "POST", "/api/calls/"+view.ID+"/end", map[string]any{"page": page, "failed": true}, nil)
+	fail := func(page, from string) {
+		h.ask("a1", "POST", "/api/calls/"+view.ID+"/end", map[string]any{"page": page, "from": from, "failed": true}, nil)
 	}
 	first := pageOf("a1")
 	second := h.open("a1", pageOf("ff"))
@@ -610,16 +619,18 @@ func TestWindows(t *testing.T) {
 		in(200, "join", first, "")
 		in(404, "join", pageOf("ff"), "")
 		in(404, "join", pageOf("ff"), pageOf("ee"))
-		in(200, "join", pageOf("ff"), first)
-		in(200, "join", pageOf("ff"), first) // the answer got lost
-		in(404, "join", first, "")           // late
-		in(404, "join", first, first)
+		before := h.place("a1")
+		in(200, "join", pageOf("ff"), before)
+		in(200, "join", pageOf("ff"), before) // the answer got lost
+		in(404, "join", first, "")            // late
+		in(404, "join", first, before)
 		in(200, "end", first, "")
-		fail(first)
+		fail(first, before)
+		fail(first, h.place("a1")) // it could not take it back, and the other one is open
 		if seen := h.current("a1"); seen == nil || seen.Page != pageOf("ff") || seen.Answered == ringing {
 			t.Errorf("a1 sees %+v", seen)
 		}
-		in(200, "join", first, pageOf("ff"))
+		in(200, "join", first, h.place("a1"))
 		h.act("b2", view.ID, "answer")
 	}
 	if seen := h.current("b2"); seen == nil || seen.Page != pageOf("b2") {
@@ -631,15 +642,15 @@ func TestWindows(t *testing.T) {
 	}
 	// Any window ends a call if it knows where the call is.
 	view, _ = h.call("a1", "b2")
-	if in(200, "end", pageOf("ee"), pageOf("ff")); h.current("b2") == nil {
+	if in(200, "end", pageOf("ee"), "x"); h.current("b2") == nil {
 		t.Error("a window ends what it does not know")
 	}
-	if in(200, "end", pageOf("ee"), first); h.current("b2") != nil {
+	if in(200, "end", pageOf("ee"), h.place("a1")); h.current("b2") != nil {
 		t.Error("it rings on")
 	}
 	// The window that held the call is gone, and the one that is there now has a problem.
 	view, _ = h.call("a1", "b2")
-	if fail(pageOf("ff")); h.current("b2") != nil {
+	if fail(pageOf("ff"), h.place("a1")); h.current("b2") != nil {
 		t.Error("it rings on although nobody can talk")
 	}
 	// One window declines, but meanwhile another one of the same browser answered.
@@ -653,6 +664,50 @@ func TestWindows(t *testing.T) {
 	view, _ = h.call("a1", "b2")
 	if decline(); h.current("a1") != nil {
 		t.Error("it rings on after a decline")
+	}
+}
+
+// A window tells the server to hang up, and the answer gets lost, so it asks again. Meanwhile the person came back.
+func TestAWordAboutAnEarlierPlace(t *testing.T) {
+	h := newHousehold(t, "a1", "b2")
+	view, _ := h.call("a1", "b2")
+	h.act("b2", view.ID, "answer")
+	first, before := pageOf("b2"), h.place("b2")
+	join := func(page, from string, attempt int) int {
+		return h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]any{"page": page, "from": from, "attempt": attempt}, nil)
+	}
+	join(pageOf("ff"), before, 1)
+	join(first, h.place("b2"), 2) // the same window has it again
+	now := h.place("b2")
+	for _, failed := range []bool{false, true} {
+		h.ask("b2", "POST", "/api/calls/"+view.ID+"/end", map[string]any{"page": pageOf("dd"), "from": before, "failed": failed}, nil)
+	}
+	if code := join(pageOf("dd"), before, 1); code != 404 || h.place("b2") != now {
+		t.Errorf("a late request takes the call: %d", code)
+	}
+	if join(first, "", 2); h.place("b2") != now {
+		t.Error("asking twice makes another place")
+	}
+}
+
+// Time counts before a request, also if nobody looked at the clock yet.
+func TestTooLate(t *testing.T) {
+	hurry(t, pace{time.Hour, time.Hour, 200 * time.Millisecond, 200 * time.Millisecond, time.Hour})
+	h := newHousehold(t, "a1", "b2")
+	view, _ := h.call("a1", "b2")
+	time.Sleep(300 * time.Millisecond)
+	if code := h.act("b2", view.ID, "answer"); code != 404 {
+		t.Errorf("answered after the ringing: %d", code)
+	}
+	view, _ = h.call("a1", "b2")
+	h.act("b2", view.ID, "answer")
+	h.act("b2", view.ID, "join")
+	time.Sleep(300 * time.Millisecond)
+	if code := h.act("a1", view.ID, "join"); code != 404 {
+		t.Errorf("joined after the time for it: %d", code)
+	}
+	if got := h.lines("a1", "b2"); !strings.HasPrefix(got, "a1 missed a1 ended") {
+		t.Errorf("the lines are %q", got)
 	}
 }
 
@@ -717,7 +772,7 @@ func TestTurns(t *testing.T) {
 	h.act("a1", view.ID, "join")
 	h.act("b2", view.ID, "join")
 	is(id("05"), "b2")
-	h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]any{"page": pageOf("ff"), "from": pageOf("b2")}, nil)
+	h.ask("b2", "POST", "/api/calls/"+view.ID+"/join", map[string]any{"page": pageOf("ff"), "from": h.place("b2")}, nil)
 	is(id("05"), "")
 }
 

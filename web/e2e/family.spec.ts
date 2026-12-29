@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { button, call, contact, everybodyLeaves, heard, messages, openDocument, screen, show, three, voices } from "./people";
+import { button, call, contact, everybodyLeaves, heard, look, messages, openDocument, screen, show, three, voices } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -102,6 +102,114 @@ test("whoever declined or was in another call comes in later", async ({ browser 
   await expect(brother.getByText(/^In the call: /)).toContainText(Papa);
   await button(brother, "Join the call").click();
   for (const page of [papa, mama, brother]) await expect.poll(() => voices(page)).toBe(2);
+});
+
+test("to join a call that ended meanwhile calls nobody", async ({ browser }) => {
+  const [[papa, mama, brother]] = await family(browser);
+  await button(papa, "Call").click();
+  await button(mama, "Answer").click();
+  await button(brother, "Decline").click();
+  let join = () => {};
+  const held = new Promise<void>((resolve) => (join = resolve));
+  await brother.route("**/api/calls", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await button(brother, "Join the call").click();
+  await button(papa, "Hang up").click();
+  await expect(messages(mama).last()).toContainText(/^Call · /);
+  const answer = brother.waitForResponse("**/api/calls");
+  join();
+  expect(await (await answer).json()).toBeNull();
+  await brother.waitForTimeout(500);
+  for (const page of [papa, mama, brother]) await expect(button(page, "Call")).toBeVisible(); // it rings nowhere
+});
+
+test("whoever still thinks about the microphone does not wait for a call that is over", async ({ browser }) => {
+  const [[papa, mama, brother]] = await family(browser);
+  await button(papa, "Call").click();
+  await button(mama, "Answer").click();
+  await button(brother, "Decline").click();
+  await brother.evaluate(() => void (navigator.mediaDevices.getUserMedia = () => new Promise(() => {})));
+  await button(brother, "Join the call").click();
+  await expect(brother.getByRole("status")).toHaveText("Connecting…");
+  await button(papa, "Hang up").click();
+  await expect(button(brother, "Call")).toBeVisible();
+});
+
+test("one person waits for the others while it still rings", async ({ browser }) => {
+  const [[papa, mama, brother], [, , Brother]] = await family(browser);
+  await button(papa, "Call").click();
+  await button(mama, "Answer").click();
+  await expect(there(mama)).toHaveCount(2);
+  await button(papa, "Hang up").click();
+  await expect(mama.getByRole("status")).toHaveText("Waiting for the others…");
+  await expect(people(mama).filter({ hasText: Brother })).toContainText("Ringing…");
+  await button(brother, "Answer").click();
+  await expect(there(mama)).toHaveCount(2);
+  await expect(mama.getByRole("status")).toHaveCount(0);
+  await expect.poll(() => voices(mama)).toBe(1);
+});
+
+test("the server takes the call from a window that does not listen", async ({ browser }) => {
+  const [[papa, mama, brother]] = await family(browser);
+  await button(papa, "Call").click();
+  for (const page of [mama, brother]) await button(page, "Answer").click();
+  for (const page of [papa, mama, brother]) await expect.poll(() => voices(page)).toBe(2);
+  const tab = await mama.context().newPage();
+  await tab.goto("/");
+  await mama.route("**/api/**", (route) => route.abort()); // it hears of nothing and stops nothing by itself
+  await button(tab, "Return to the call").click();
+  await expect(there(tab)).toHaveCount(3);
+  await expect.poll(() => heard(mama)).toBe(0);
+  for (const page of [papa, tab, brother]) await expect.poll(() => voices(page)).toBe(2);
+});
+
+test("nobody is heard who is not in the call for the server", async ({ browser }) => {
+  const [[papa, mama, brother], [, Mama]] = await family(browser);
+  await button(papa, "Call").click();
+  for (const page of [mama, brother]) await button(page, "Answer").click();
+  await expect(there(papa)).toHaveCount(3);
+  const silent = () => papa.locator("audio").evaluateAll((all: HTMLAudioElement[]) => all.map(({ muted }) => muted).sort());
+  await expect.poll(silent).toEqual([false, false]);
+  const id = await mama.evaluate(async () => (await (await fetch("/api/home")).json()).me.id);
+  await papa.route("**/api/home", async (route) => {
+    const response = await route.fetch();
+    const home = await response.json();
+    if (home.call) home.call.people = home.call.people.filter((person: { id: string }) => person.id !== id);
+    await route.fulfill({ response, json: home }).catch(() => {}); // the test can be over
+  });
+  await look(papa);
+  await expect(people(papa).filter({ hasText: Mama })).toHaveCount(0);
+  await expect.poll(silent).toEqual([false, true]);
+});
+
+test("long names leave room for the call", async ({ browser }) => {
+  const [[papa, mama], names, group] = await family(browser);
+  const long = Array.from({ length: 12 }, (_, i) => ({ id: `guest${i}`, name: `Alexandra Constantinopolskaya-Longname ${i}` }));
+  await mama.route("**/api/home", async (route) => {
+    const response = await route.fetch();
+    const home = await response.json();
+    const family = home.people.find(({ name }: { name: string }) => name === group);
+    family.name = "";
+    family.members.push(...long);
+    home.call?.people.push(...long.map(({ id }) => ({ id })));
+    await route.fulfill({ response, json: home }).catch(() => {}); // the test can be over
+  });
+  await button(papa, "Call").click();
+  const seen = async (name: string) => {
+    for (const [width, height] of [[320, 480], [740, 360], [1280, 720]] as const) {
+      await mama.setViewportSize({ width, height });
+      await expect(button(mama, name)).toBeInViewport({ ratio: 1 });
+      await expect(mama.locator(".avatar").first()).toBeInViewport({ ratio: 1 });
+    }
+  };
+  await expect(mama.getByRole("status")).toContainText(names[2]);
+  await expect(mama.getByRole("status")).toContainText("Longname 11");
+  await seen("Answer");
+  await button(mama, "Answer").click();
+  await expect(people(mama)).toHaveCount(15);
+  await seen("Hang up");
 });
 
 test("a page that is loaded again comes back, and another window takes its place", async ({ browser }) => {

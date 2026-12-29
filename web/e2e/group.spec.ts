@@ -145,7 +145,8 @@ test("a group has at most 15 people, and one press shows them all", async ({ bro
   await papa.route("**/api/home", async (route) => {
     const response = await route.fetch();
     const home = await response.json();
-    await route.fulfill({ response, json: { ...home, people: [...home.people.filter(({ name }: { name: string }) => names.includes(name)), ...guests] } });
+    await route.fulfill({ response, json: { ...home, people: [...home.people.filter(({ name }: { name: string }) => names.includes(name)), ...guests] } })
+      .catch(() => {}); // the page was loaded again meanwhile
   });
   await button(papa, "New group").click();
   for (let i = 0; i < 14; i++) await box(papa, `Guest ${i}`).check();

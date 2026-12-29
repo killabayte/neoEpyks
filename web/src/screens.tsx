@@ -52,6 +52,7 @@ export function Screen({ call, hangUp, contact, me }: { call: Call; contact: Con
       const { screen, myScreen, people } = view;
       const peer = people.find((person) => !person.me);
       const waiting = !members && !peer && !screen;
+      const alone = members && people.every(({ me: mine, state }) => mine || state === "rings");
       const canShow = myScreen === "off" || myScreen === "failed";
       const mic = view.muted ? t.unmute : t.mute;
       const accountOf = ({ id, name = "", me: mine }: Person) =>
@@ -73,6 +74,7 @@ export function Screen({ call, hangUp, contact, me }: { call: Call; contact: Con
               <h1><bdi>{members ? contact.name : peer!.name}</bdi></h1>
             )}
             <Clock since={view.since} />
+            {alone && <p role="status">{t.waitingOthers}</p>}
             {myScreen === "failed" && <p role="status"><Icon name="info" />{t.screenFailed}</p>}
             {view.reconnecting && <p role="status"><Icon name="network" />{t.reconnecting}</p>}
           </header>

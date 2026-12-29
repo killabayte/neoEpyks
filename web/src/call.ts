@@ -288,7 +288,16 @@ export class Call {
 
   #showLive(): void {
     const room = this.#room;
-    if (!room || this.#since === 0) return;
+    if (!room) return;
+    const others = [...room.remoteParticipants.values()];
+    // In a group nobody is heard who is not in the call for the server, also if LiveKit still lets them speak.
+    for (const p of others) {
+      const stranger = this.#others !== undefined && !this.#others.some(({ participant }) => participant === p.identity);
+      for (const { track } of p.audioTrackPublications.values()) {
+        for (const element of track?.attachedElements ?? []) element.muted = stranger;
+      }
+    }
+    if (this.#since === 0) return;
     const person = (p: Participant): Person => ({
       id: p.identity,
       name: nameOf(p),
@@ -297,7 +306,6 @@ export class Call {
       muted: !p.isMicrophoneEnabled,
     });
     const lost = (p: Participant) => p.connectionQuality === ConnectionQuality.Lost;
-    const others = [...room.remoteParticipants.values()];
     // In a group the server knows who belongs here, and one person's trouble is not everybody's.
     const group = this.#others?.map(({ id, participant }): Person => {
       const p = participant === undefined ? undefined : room.remoteParticipants.get(participant);

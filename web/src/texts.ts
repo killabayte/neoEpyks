@@ -29,6 +29,7 @@ const en = {
   privacy:
     "This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.",
   waiting: "Waiting for the other person…",
+  waitingOthers: "Waiting for the others…",
   you: "you",
   muted: "microphone off",
   mute: "Mute",
@@ -119,6 +120,7 @@ const ru: Texts = {
   privacy:
     "Эта пробная версия шифрует данные при передаче, но не использует сквозное шифрование, поэтому тот, кто управляет сервером, может читать ваши сообщения, слышать ваши звонки и видеть экраны, которые вы показываете.",
   waiting: "Ждём собеседника…",
+  waitingOthers: "Ждём остальных…",
   you: "вы",
   muted: "микрофон выключен",
   mute: "Выключить микрофон",

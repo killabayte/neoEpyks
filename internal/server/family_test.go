@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -190,6 +191,13 @@ func TestAFamilyCall(t *testing.T) {
 		t.Errorf("into a call that is over: %d, %+v", code, view)
 	}
 	f.is(map[string]string{"a1": "", "b2": ""})
+	// Neither does it lead into the next call.
+	next, _ := f.ring("a1", nil)
+	if view, code := f.ring("b2", map[string]any{"call": call.ID, "attempt": 3}); code != 200 || view != nil {
+		t.Errorf("into another call: %d, %+v", code, view)
+	}
+	f.is(map[string]string{"a1": "a1 b2? c3?", "b2": "a1 b2? c3? rings here"})
+	f.act("a1", next.ID, "end")
 }
 
 func (f *family) unreadGroup(name string) int {
@@ -240,6 +248,13 @@ func TestHowAFamilyCallBeginsAndEnds(t *testing.T) {
 				f.t.Errorf("a1 sees %q", got)
 			}
 		}, ""},
+		"the caller calls again": { // the first answer got lost
+			func(f *family, id string) {
+				if view, _ := f.ring("a1", map[string]any{"attempt": 1}); view == nil || view.ID != id || view.Answered {
+					f.t.Errorf("a1 answers the own call: %+v", view)
+				}
+				f.ask("a1", "POST", "/api/calls/"+id+"/end", map[string]any{"attempt": 1}, nil)
+			}, "cancelled"},
 		"two call at once": {func(f *family, id string) {
 			if view, _ := f.ring("c3", nil); view == nil || view.ID != id || !view.Answered {
 				f.t.Errorf("c3 calls as well: %+v", view)
@@ -486,7 +501,11 @@ func TestAnOldGrantDoesNotCount(t *testing.T) {
 		})
 	}
 
+	f.join("d5", f.who["b2"].ID)
 	first, before := f.grant("b2", call.ID), participant("b2")
+	if enter("d5", first) != 403 {
+		t.Error("a grant opens on another device of its person")
+	}
 	if again := f.grant("b2", call.ID); enter("b2", first) != 200 || enter("b2", again) != 200 || participant("b2") != before {
 		t.Error("asking twice makes another participant")
 	}
@@ -507,7 +526,7 @@ func TestAnOldGrantDoesNotCount(t *testing.T) {
 		t.Errorf("back as %q after %q", after, before)
 	}
 	// Another window takes the place, and the one before is out.
-	f.ask("b2", "POST", "/api/calls/"+call.ID+"/join", map[string]any{"page": pageOf("ff"), "from": pageOf("b2")}, nil)
+	f.ask("b2", "POST", "/api/calls/"+call.ID+"/join", map[string]any{"page": pageOf("ff"), "from": f.place("b2")}, nil)
 	if enter("b2", in.Grant) != 403 {
 		t.Error("the grant of the window before still opens")
 	}
@@ -517,6 +536,72 @@ func TestAnOldGrantDoesNotCount(t *testing.T) {
 	if len(removed) != 2 {
 		t.Errorf("LiveKit was asked to remove %v", removed)
 	}
+}
+
+// A window loses its place while LiveKit has not answered it yet, or when it is connected already.
+func TestAConnectionEndsWithThePlace(t *testing.T) {
+	reached, ended := make(chan string, 9), make(chan string, 9)
+	var mu sync.Mutex
+	var asked []string
+	livekit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/twirp/") {
+			mu.Lock()
+			defer mu.Unlock()
+			if asked = append(asked, r.URL.Path); len(asked)%2 == 0 {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+			return
+		}
+		if r.URL.Path == "/rtc" {
+			line, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			reached <- "connected"
+			line.Read(context.Background())
+		} else {
+			reached <- "waits"
+			<-r.Context().Done()
+		}
+		ended <- r.URL.Path
+	}))
+	defer livekit.Close()
+	defer livekit.CloseClientConnections()
+	f := newFamily(t, livekit.URL, "a1", "b2", "c3")
+	call, _ := f.ring("a1", nil)
+	f.act("b2", call.ID, "answer")
+	f.act("c3", call.ID, "answer")
+	grant := f.grant("b2", call.ID)
+	for _, path := range []string{"/rtc", "/rtc/v1"} {
+		go func() {
+			line, _, err := websocket.Dial(t.Context(), f.url+path+"?access_token="+grant, &websocket.DialOptions{
+				HTTPHeader: http.Header{"Cookie": {sessionCookie + "=" + strings.Repeat("b2", 32)}}})
+			if err == nil {
+				line.Read(t.Context())
+			}
+		}()
+		<-reached
+	}
+	select {
+	case path := <-ended:
+		t.Fatalf("%s ended too early", path)
+	case <-time.After(100 * time.Millisecond):
+	}
+	f.act("b2", call.ID, "end")
+	for range 2 {
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a connection outlasts the place")
+		}
+	}
+	// LiveKit has to say after that that nobody is left, so an error is not the last word.
+	eventually(t, "it is asked again after an error", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(asked) == 3
+	})
 }
 
 func TestAnswersRaceTheEndOfAFamilyCall(t *testing.T) {

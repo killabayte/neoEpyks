@@ -15,11 +15,14 @@ interface Held {
   attempt: number;
   /** The call that this window did not hold when the person pressed the button. */
   beside: string | undefined;
-  /** Unknown until the server answered. */
+  /** The call that this window wants or has. Unknown while a new one begins. */
   id?: string;
-  /** The window that held the call when this one was asked to take it over. */
+  /** The place of the window that held the call when this one was asked to take it over. */
   from?: string;
-  /** What the server said before this moment does not know that this window holds the call. */
+  /** What the server said last about this call. */
+  ring?: Ring;
+  since: number;
+  /** What the server said before this moment does not know that this window holds the call. Infinity: it does not yet. */
   known: number;
   /** And what it said before this one can name a screen that this window has replaced. */
   turn: number;
@@ -46,6 +49,7 @@ export class Phone {
   /** The last call of this window did not work. Otherwise its person hung up. */
   private failed = false;
   private attempts = 0;
+  private me = "";
   /** The call that rings here now, or that another window holds. */
   private beside: string | undefined;
   /** A call that rings here, and one that did so for longer than any call does. */
@@ -71,20 +75,21 @@ export class Phone {
    */
   async dial({ id, members }: Pick<Contact, "id" | "members">, call?: string): Promise<void> {
     if (this.busy()) return;
-    const held = this.hold(id);
+    const held = this.hold(id, call);
     // Nobody rings who cannot be heard.
     if (!(await held.microphone)) return this.fail(held, "microphone");
     if (this.held !== held) return;
     const whom = members ? { room: id, call } : { account: id };
     const ring = await ask<Ring | null>(this.device, "/api/calls", { ...whom, page, attempt: held.attempt });
     if (this.held !== held) {
-      if (ring !== null && typeof ring === "object") void this.end(ring, false, held.attempt);
+      if (ring !== null && typeof ring === "object") void this.end(ring, false, held.attempt); // also if it was over meanwhile
       return;
     }
     if (ring === null) return this.drop(); // busy or over, the conversation says so
     if (typeof ring === "string") return this.fail(held, ring === "refused" ? "elsewhere" : "server");
     held.id = ring.id;
     held.answered = ring.answered;
+    this.inform(held, ring);
     this.confirm(held);
     if (ring.answered) return this.join(held);
     this.wait(held);
@@ -93,6 +98,7 @@ export class Phone {
   async answer(ring: Ring): Promise<void> {
     if (this.busy()) return;
     const held = this.hold(ring.contact, ring.id);
+    this.inform(held, ring);
     // At once: the browser's question about the microphone can outlast the ringing.
     const answer = await ask(this.device, `/api/calls/${ring.id}/answer`, { page, attempt: held.attempt });
     if (this.held !== held) return;
@@ -106,11 +112,14 @@ export class Phone {
   /** Brings the call into this window. */
   async take(ring: Ring): Promise<void> {
     if (this.busy()) return;
-    return this.join(this.hold(ring.contact, ring.id, ring.page));
+    const held = this.hold(ring.contact, ring.id, ring.place);
+    this.inform(held, ring);
+    return this.join(held);
   }
 
   /** Compares the call in this window with what the server says now. */
-  follow({ me, call, lastCall, asked }: Home): void {
+  follow({ me, people, call, lastCall, asked }: Home): void {
+    this.me = me.id;
     const rings = call?.rings ? call.id : undefined;
     if (rings !== this.ringing?.id) {
       clearTimeout(this.ringing?.timer);
@@ -130,14 +139,13 @@ export class Phone {
     if (asked >= (held?.turn ?? 0)) {
       this.asked = asked;
       this.trust(asked);
-      if (call && call.id === held?.id) {
-        const { show, presenter, people } = call;
-        const others = people?.filter(({ id }) => id !== me.id);
-        held.call.follow(show, !presenter ? undefined : presenter !== me.id ? "other" : call.page === page ? "me" : undefined, others);
-      }
+      if (call && call.id === held?.id) this.inform(held, call);
     }
     // The server gave this window a call, but the answer got lost, and perhaps the person hung up before.
     if (!held && call?.page === page && asked >= (this.over.get(call.id) ?? 0)) return void this.end(call, this.failed);
+    // The person still thinks about the microphone, or the request is on its way, and there is no such call any more.
+    if (held?.id && held.known === Infinity && asked >= held.since && call?.id !== held.id
+      && !people.some((contact) => contact.members && contact.call?.id === held.id)) return this.drop();
     if (!held || asked < held.known) return;
     if (call?.id === held.id && call!.page === page) {
       if (!call!.answered) return;
@@ -148,6 +156,14 @@ export class Phone {
     const broke = !call && (lastCall?.id === held.id ? lastCall!.interrupted && lastCall!.page === page : held.answered);
     if (broke) this.explain(held, "network", asked);
     else this.drop(); // it is over, another window took it, or there is a new call
+  }
+
+  /** Tells the call which screen is shown, and in a group who is in it. */
+  private inform(held: Held, ring: Ring): void {
+    held.ring = ring;
+    const { show, presenter, people } = ring;
+    held.call.follow(show, !presenter ? undefined : presenter !== this.me ? "other" : ring.page === page ? "me" : undefined,
+      people?.filter(({ id }) => id !== this.me));
   }
 
   /** A word of the server. "alive" also says that nothing changed, unless this window still has to ask what did. */
@@ -169,14 +185,14 @@ export class Phone {
     this.failed = false;
     this.drop();
     // Without an ID the server may know the call all the same, and then follow() ends it.
-    void (held?.id ? this.end({ id: held.id, page: held.from }, false, held.attempt) : this.refresh());
+    void (held?.id ? this.end({ id: held.id, place: held.from }, false, held.attempt) : this.refresh());
   }
 
   /**
    * If another window took the call meanwhile, it goes on and is shown again. failed: this one could not take it, and
    * the window that held it before keeps it, if it is still there.
    */
-  async end({ id, page: from }: Pick<Ring, "id" | "page">, failed = false, attempt = this.attempts): Promise<void> {
+  async end({ id, place: from }: Pick<Ring, "id" | "place">, failed = false, attempt = this.attempts): Promise<void> {
     this.over.set(id, Infinity);
     this.changed();
     // Until the server knows it, the other person waits. To end a call twice does no harm.
@@ -226,7 +242,7 @@ export class Phone {
       },
       giveBack: (from) => void this.insist(`/api/calls/${held.id}/show`, { page, from, attempt: held.attempt }, () => this.held === held),
     });
-    const held: Held = { contact, attempt: ++this.attempts, beside: this.beside, id, from, known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
+    const held: Held = { contact, attempt: ++this.attempts, beside: this.beside, id, from, since: performance.now(), known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
     this.held = held;
     this.problem = undefined;
     this.changed();
@@ -287,6 +303,7 @@ export class Phone {
     if (access === "refused") return this.refused(held);
     if (typeof access === "string") return this.fail(held, "server");
     const again = this.hold(held.contact, held.id);
+    if (held.ring) this.inform(again, held.ring);
     again.muted = view.phase === "live" ? view.muted : held.muted;
     again.answered = true;
     this.confirm(again);
@@ -309,7 +326,7 @@ export class Phone {
     if (this.held !== held) return;
     this.failed = true;
     this.explain(held, problem);
-    void (held.id ? this.end({ id: held.id }, true, held.attempt) : this.refresh());
+    void (held.id ? this.end({ id: held.id, place: held.from }, true, held.attempt) : this.refresh());
   }
 
   private explain({ contact, beside }: Held, problem: Problem, since = performance.now()): void {

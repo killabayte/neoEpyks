@@ -560,7 +560,7 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 .call { display: flex; flex-direction: column; }
 .ringing { background: linear-gradient(#02161f, #01689b 23%, #014d7f); }
 .call-info { flex: none; min-width: 0; font-size: 1rem; }
-.call .call-info { padding: clamp(12px, 3vmin, 28px) 5rem 0 1.25rem; }
+.call .call-info { padding: clamp(12px, 3vmin, 28px) 5rem 0 1.25rem; max-height: 30dvh; overflow: auto; }
 button.full {
   position: absolute;
   top: max(16px, env(safe-area-inset-top));
