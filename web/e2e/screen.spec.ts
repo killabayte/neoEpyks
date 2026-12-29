@@ -1,11 +1,11 @@
 import { expect, test, type Page, type Request, type Route, type WebSocketRoute } from "@playwright/test";
-import { aliceAndBob, allowCamera, button, call, everybodyLeaves, fresh, heard, line, look, openDocument, pair, screen, show } from "./people";
+import { aliceAndBob, allowCamera, button, call, everybodyLeaves, face, fresh, heard, line, look, openDocument, pair, screen, sent, show, three, voices } from "./people";
 
 test.afterEach(everybodyLeaves);
 
 /** The latest frame that arrived, as a data URL. */
-const frame = (page: Page) =>
-  screen(page).evaluate((video: HTMLVideoElement) => {
+const frame = (page: Page, of?: string) =>
+  screen(page, of).evaluate((video: HTMLVideoElement) => {
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth || 1;
     canvas.height = video.videoHeight || 1;
@@ -608,8 +608,10 @@ test("a document can be read next to cameras", async ({ browser }) => {
   await allowCamera(alice, bob);
   for (const page of [alice, bob]) await button(page, "Turn on camera").click();
   for (const page of [alice, bob]) await expect(page.locator(".film")).toHaveCount(2);
-  const face = (page: Page) => page.locator("li:not(.self) .film video").evaluate((video: HTMLVideoElement) => video.videoWidth);
-  for (const page of [alice, bob]) await expect.poll(() => face(page)).toBeGreaterThanOrEqual(640);
+  for (const page of [alice, bob]) {
+    await expect.poll(() => face(page)).toBe(1280);
+    await expect.poll(() => sent(page)).toEqual([320, 640, 1280]);
+  }
 
   const letter = await openDocument(alice);
   const original = `data:image/png;base64,${(await letter.screenshot()).toString("base64")}`;
@@ -617,19 +619,48 @@ test("a document can be read next to cameras", async ({ browser }) => {
   await expect(screen(bob)).toBeVisible();
   await expect.poll(async () => blur(blank, await frame(bob), original)).toBeLessThan(0.7);
   // The faces get smaller for the document, on both sides, and the voices stay.
-  for (const page of [alice, bob]) await expect.poll(() => face(page)).toBeLessThanOrEqual(320);
+  // Not only the way to the reader has to be free, but above all the one from the person who shows the document.
+  for (const page of [alice, bob]) {
+    await expect.poll(() => face(page)).toBe(320);
+    await expect.poll(() => sent(page), { timeout: 20_000 }).toEqual([320]);
+  }
   for (const page of [alice, bob]) expect(await heard(page)).toBeGreaterThan(0.0001);
   await bob.bringToFront();
   await button(bob, "Turn off camera").click();
   await button(bob, "Turn on camera").click(); // a new one is small as well
-  await expect.poll(() => face(alice)).toBeGreaterThan(0);
-  await expect.poll(() => face(alice)).toBeLessThanOrEqual(320);
+  await expect.poll(() => face(alice)).toBe(320);
   await expect(screen(bob)).toBeVisible();
 
   await alice.bringToFront();
   await button(alice, "Stop showing").click();
   await expect(screen(bob)).toHaveCount(0);
-  for (const page of [alice, bob]) await expect.poll(() => face(page)).toBeGreaterThanOrEqual(640);
+  for (const page of [alice, bob]) await expect.poll(() => face(page)).toBe(1280);
+});
+
+test("two people read a document, and one of them has no camera", async ({ browser }) => {
+  const blank = await (await fresh(browser)).newPage();
+  const [[papa, mama, brother], names, family] = await three(browser);
+  await allowCamera(papa, mama);
+  await button(papa, "New group").click();
+  await papa.getByLabel("Group name").fill(family);
+  for (const name of names.slice(1)) await papa.getByRole("checkbox", { name }).check();
+  await button(papa, "Create group").click();
+  await button(papa, "Call").click();
+  for (const page of [mama, brother]) await button(page, "Answer").click();
+  for (const page of [papa, mama, brother]) await button(page, "Turn on camera").click();
+  await expect(brother.getByText("The camera is not available")).toBeVisible();
+  for (const page of [papa, mama, brother]) await expect(page.locator(".film")).toHaveCount(2);
+
+  const letter = await openDocument(papa);
+  const original = `data:image/png;base64,${(await letter.screenshot()).toString("base64")}`;
+  await show(papa);
+  for (const page of [mama, brother]) {
+    await expect(screen(page, "Papa")).toBeVisible();
+    await expect.poll(async () => blur(blank, await frame(page, "Papa"), original)).toBeLessThan(0.7);
+    await expect(page.locator(".film")).toHaveCount(2);
+  }
+  for (const page of [papa, mama]) await expect.poll(() => sent(page), { timeout: 20_000 }).toEqual([320]);
+  for (const page of [papa, mama, brother]) await expect.poll(() => voices(page)).toBe(2);
 });
 
 test("full screen stays while a document comes and goes, and ends with the call", async ({ browser }) => {

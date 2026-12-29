@@ -95,8 +95,8 @@ export class Call {
   #choosing = false;
   #showing: Showing | undefined;
   #captureFailed = false;
-  /** One press on "Turn on camera", until the camera is off. Without a track the browser still asks. */
-  #camera: { track?: MediaStreamTrack } | undefined;
+  /** One press on "Turn on camera", until the camera is off. Without a track the browser still asks. sent: LiveKit has it. */
+  #camera: { track?: MediaStreamTrack; sent?: boolean } | undefined;
   #cameraFailed = false;
 
   /** lost: the connection broke for good, or another window of this browser took the call over. */
@@ -127,7 +127,8 @@ export class Call {
    */
   async join(grant: string): Promise<"joined" | "stopped" | "signal" | "media"> {
     this.#show({ phase: "connecting" });
-    const room = new Room();
+    // A page sends only the sizes of its picture that somebody wants. Which ones, each page decides itself, see #showLive().
+    const room = new Room({ adaptiveStream: false, dynacast: true });
     this.#room = room;
     this.#listen(room);
     let signalled = false;
@@ -224,7 +225,7 @@ export class Call {
     if (this.#camera) return this.#endCamera(this.#camera);
     const room = this.#room;
     if (!room) return;
-    const camera: { track?: MediaStreamTrack } = {};
+    const camera: { track?: MediaStreamTrack; sent?: boolean } = {};
     // As with a screen, each step looks whether the person has turned it off or left meanwhile.
     const over = () => this.#camera !== camera;
     this.#camera = camera;
@@ -232,7 +233,8 @@ export class Call {
     this.#showLive();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } },
+        // A phone that is held upright can turn the sides around.
+        video: { facingMode: "user", width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 1280 }, frameRate: { ideal: 24, max: 30 } },
       });
       const track = stream.getVideoTracks()[0]!;
       if (over()) return track.stop();
@@ -241,7 +243,7 @@ export class Call {
       this.#showLive();
       // By default it is sent in several sizes, so that next to a document only the smallest one has to travel.
       await room.localParticipant.publishTrack(track, { source: Track.Source.Camera });
-      if (over()) await room.localParticipant.unpublishTrack(track);
+      camera.sent = true;
     } catch {
       this.#endCamera(camera, true);
     }
@@ -255,7 +257,7 @@ export class Call {
     const { track } = camera;
     if (track) {
       track.stop();
-      // If it is still being published, toggleCamera() deals with the outcome.
+      // If it is still being published, #listen() deals with the outcome.
       this.#room?.localParticipant.unpublishTrack(track).catch(() => {});
     }
     this.#showLive();
@@ -323,6 +325,17 @@ export class Call {
     ] as const) {
       room.on(event, update);
     }
+    // The camera can be off again before LiveKit has published it. After a long interruption LiveKit also publishes everything anew.
+    room.on(RoomEvent.LocalTrackPublished, ({ source, track }) => {
+      if (source !== Track.Source.Camera || !track || track.mediaStreamTrack === this.#camera?.track) return;
+      room.localParticipant.unpublishTrack(track).catch(() => {});
+    });
+    // It does not say if it could not do that. Nobody shall believe that the others see them.
+    room.on(RoomEvent.Reconnected, () => {
+      const camera = this.#camera;
+      const sent = [...room.localParticipant.videoTrackPublications.values()].some(({ track }) => track && track.mediaStreamTrack === camera?.track);
+      if (camera?.sent && !sent) this.#endCamera(camera, true);
+    });
     room.on(RoomEvent.TrackSubscribed, (track, { trackName, source }, person) => {
       if (track.kind === Track.Kind.Audio) document.body.append(track.attach());
       else if (this.#room !== room) return;

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { allowCamera, button, cameras, contact, everybodyLeaves, heard, pair, three, voices, widths } from "./people";
+import { aliceAndBob, allowCamera, button, call, cameras, contact, everybodyLeaves, face, heard, pair, three, voices } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -15,9 +15,10 @@ const moves = async (page: Page) => {
 };
 
 test("two people see each other, and a camera that is off is off", async ({ browser }) => {
-  const [alice, bob] = await pair(browser);
+  const [alice, bob] = await aliceAndBob(browser);
   await allowCamera(alice, bob);
-  expect(await cameras(alice)).toEqual([]); // nobody is filmed without a press
+  await call(alice, bob);
+  for (const page of [alice, bob]) expect(await cameras(page)).toEqual([]); // nobody is filmed without a press
   await button(alice, "Turn on camera").click();
   for (const page of [alice, bob]) {
     await expect(film(page)).toHaveCount(1);
@@ -25,7 +26,7 @@ test("two people see each other, and a camera that is off is off", async ({ brow
   }
   await button(bob, "Turn on camera").click();
   for (const page of [alice, bob]) await expect(film(page)).toHaveCount(2);
-  await expect.poll(async () => Math.max(...await widths(bob))).toBeGreaterThanOrEqual(1280);
+  for (const page of [alice, bob]) await expect.poll(() => face(page)).toBe(1280);
 
   await button(alice, "Turn off camera").click();
   for (const page of [alice, bob]) await expect(film(page)).toHaveCount(1);
@@ -60,6 +61,21 @@ test("without a camera the call goes on", async ({ browser }) => {
   await alice.waitForTimeout(1000);
   expect(await cameras(alice)).toEqual(["ended"]);
   await expect(button(alice, "Turn on camera")).toBeVisible();
+});
+
+test("whoever waits for the other person sees only themselves", async ({ browser }) => {
+  const [alice, bob] = await pair(browser);
+  await allowCamera(alice);
+  await button(alice, "Turn on camera").click();
+  await expect(film(bob)).toHaveCount(1);
+  await bob.reload();
+  await expect(alice.getByText("Waiting for the other person…")).toBeVisible();
+  await expect(film(alice)).toHaveCount(1);
+  const inside = await alice.locator(".stage").evaluate((stage) => stage.scrollHeight <= stage.clientHeight);
+  expect(inside).toBe(true);
+  await button(bob, "Return to the call").click();
+  await expect(film(bob)).toHaveCount(1);
+  await expect(alice.getByText("Waiting for the other person…")).toHaveCount(0);
 });
 
 test("a late answer of the browser does not turn the camera on", async ({ browser }) => {

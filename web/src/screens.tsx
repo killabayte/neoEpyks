@@ -53,8 +53,8 @@ export function Screen({ call, hangUp, contact, me }: { call: Call; contact: Con
       const peer = people.find((person) => !person.me);
       // Two people without cameras stand side by side as large as they can.
       const gallery = !screen && (!!members || people.some((person) => person.camera));
-      const waiting = !members && !peer && !screen;
-      const alone = members && people.every(({ me: mine, state }) => mine || state === "rings");
+      const waiting = !gallery && !peer && !screen;
+      const alone = members ? people.every(({ me: mine, state }) => mine || state === "rings") : gallery && !peer;
       const canShow = myScreen === "off" || myScreen === "failed";
       const mic = view.muted ? t.unmute : t.mute;
       const filming = myCamera === "on" || myCamera === "asking";
@@ -74,11 +74,11 @@ export function Screen({ call, hangUp, contact, me }: { call: Call; contact: Con
           <header class="call-info">
             {screen ? (
               <p class="source" role="status">{t.screenOf(screen.name)}</p>
-            ) : (members || peer) && (
-              <h1><bdi>{members ? contact.name : peer!.name}</bdi></h1>
+            ) : !waiting && (
+              <h1><bdi>{members || !peer ? contact.name : peer.name}</bdi></h1>
             )}
             <Clock since={view.since} />
-            {alone && <p role="status">{t.waitingOthers}</p>}
+            {alone && <p role="status">{members ? t.waitingOthers : t.waiting}</p>}
             {myScreen === "failed" && <p role="status"><Icon name="info" />{t.screenFailed}</p>}
             {view.reconnecting && <p role="status"><Icon name="network" />{t.reconnecting}</p>}
           </header>

@@ -116,7 +116,7 @@ export async function enter(browser: Browser, link: string, name: string, option
         return super.createOscillator();
       }
     };
-  }, [17880, 17890].map((port) => `stun:${stun(port)}`));
+  }, [17880, 17890, 17893].map((port) => `stun:${stun(port)}`));
   const page = await context.newPage();
   await page.goto(link);
   if (link.includes("device")) await button(page, "Continue on this device").click();
@@ -250,9 +250,17 @@ export const cameras = (page: Page): Promise<string[]> =>
 export const allowCamera = (...pages: Page[]) =>
   Promise.all(pages.map((page) => page.context().grantPermissions(["microphone", "camera"], { origin: site })));
 
-/** The width of every picture that arrives. */
-export const widths = (page: Page): Promise<number[]> =>
-  page.locator("video").evaluateAll((videos: HTMLVideoElement[]) => videos.map((video) => video.videoWidth));
+/** The width of the picture that arrives from the only other camera. */
+export const face = (page: Page): Promise<number> =>
+  page.locator("li:not(.self) .film video").evaluate((video: HTMLVideoElement) => video.videoWidth);
+
+/** The width of every size of its own camera that the page sends. */
+export const sent = (page: Page): Promise<number[]> =>
+  page.evaluate(() => ((window as any).connections as RTCPeerConnection[]).filter(({ connectionState }) => connectionState !== "closed")
+    .flatMap((connection) => connection.getSenders()).filter(({ track }) => (window as any).cameras.includes(track))
+    .flatMap((sender) => sender.getParameters().encodings.filter(({ active }) => active)
+      .map(({ scaleResolutionDownBy = 1 }) => Math.round(sender.track!.getSettings().width! / scaleResolutionDownBy)))
+    .sort((a, b) => a - b));
 
 /** The sound energy that arrives from the other side within two seconds. */
 export async function heard(page: Page): Promise<number> {
