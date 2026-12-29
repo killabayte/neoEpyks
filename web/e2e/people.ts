@@ -71,7 +71,7 @@ export async function fresh(browser: Browser, options?: BrowserContextOptions): 
   return context;
 }
 
-/** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), its microphones and its tones. */
+/** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), its microphones, its cameras and its tones. */
 export async function enter(browser: Browser, link: string, name: string, options: BrowserContextOptions = {}): Promise<Page> {
   const context = await fresh(browser, { permissions: ["microphone"], ...options });
   await context.addInitScript((own) => {
@@ -99,10 +99,14 @@ export async function enter(browser: Browser, link: string, name: string, option
       }
     };
     const microphones: MediaStreamTrack[] = ((window as any).microphones = []);
+    const cameras: MediaStreamTrack[] = ((window as any).cameras = []);
     const open = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
     if (open) navigator.mediaDevices.getUserMedia = async (options) => {
       const stream = await open(options);
-      microphones.push(...stream.getTracks());
+      microphones.push(...stream.getAudioTracks());
+      cameras.push(...stream.getVideoTracks());
+      // A person can take a long time to answer the browser's question. See camera.spec.ts.
+      if (options?.video) await (window as any).question;
       return stream;
     };
     const ringing = ((window as any).ringing = new Set<AudioContext>());
@@ -237,6 +241,18 @@ export const screen = (page: Page, of = "Alice") => page.getByLabel(new RegExp(`
 /** The state of every microphone that the page opened. */
 export const microphones = (page: Page): Promise<string[]> =>
   page.evaluate(() => (window as any).microphones.map(({ readyState }: MediaStreamTrack) => readyState));
+
+/** The state of every camera that the page opened. */
+export const cameras = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as any).cameras.map(({ readyState }: MediaStreamTrack) => readyState));
+
+/** Lets the browser open the camera without a question. */
+export const allowCamera = (...pages: Page[]) =>
+  Promise.all(pages.map((page) => page.context().grantPermissions(["microphone", "camera"], { origin: site })));
+
+/** The width of every picture that arrives. */
+export const widths = (page: Page): Promise<number[]> =>
+  page.locator("video").evaluateAll((videos: HTMLVideoElement[]) => videos.map((video) => video.videoWidth));
 
 /** The sound energy that arrives from the other side within two seconds. */
 export async function heard(page: Page): Promise<number> {

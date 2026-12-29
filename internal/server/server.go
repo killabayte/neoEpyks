@@ -94,7 +94,7 @@ func headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", contentPolicy)
-		h.Set("Permissions-Policy", "microphone=(self), display-capture=(self), camera=(), geolocation=()")
+		h.Set("Permissions-Policy", "microphone=(self), display-capture=(self), camera=(self), geolocation=()")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
 		if strings.HasPrefix(r.URL.Path, "/api/") {

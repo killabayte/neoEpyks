@@ -185,7 +185,7 @@ export class Phone {
   private inform(held: Held, ring: Ring): void {
     held.ring = ring;
     const { show, presenter, people } = ring;
-    held.call.follow(show, !presenter ? undefined : presenter !== this.me ? "other" : ring.page === page ? "me" : undefined,
+    held.call.follow(show, presenter !== this.me ? presenter : ring.page === page ? "me" : undefined,
       people?.filter(({ id }) => id !== this.me));
   }
 

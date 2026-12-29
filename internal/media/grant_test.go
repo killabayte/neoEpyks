@@ -24,7 +24,7 @@ func TestGrantAllowsOneShortCall(t *testing.T) {
 	}
 	// The exact grant: anything more is a permission nobody asked for.
 	got, _ := json.Marshal(claims["video"])
-	want := `{"canPublish":true,"canPublishData":false,"canPublishSources":["microphone","screen_share"],"canSubscribe":true,"room":"room-1","roomJoin":true}`
+	want := `{"canPublish":true,"canPublishData":false,"canPublishSources":["microphone","camera","screen_share"],"canSubscribe":true,"room":"room-1","roomJoin":true}`
 	if string(got) != want {
 		t.Errorf("video grant = %s\nwant %s", got, want)
 	}
