@@ -6,6 +6,7 @@ import {
   RoomEvent,
   Track,
   TrackEvent,
+  VideoQuality,
   createLocalAudioTrack,
   type LocalAudioTrack,
   type LocalTrack,
@@ -22,6 +23,8 @@ export interface Person {
   me: boolean;
   speaking: boolean;
   muted: boolean;
+  /** The picture of their camera, if it is on. */
+  camera?: MediaStreamTrack;
   /** In a group: it still rings for them, or they are on their way in or back. */
   state?: "rings" | "connecting";
 }
@@ -35,6 +38,9 @@ export interface SharedScreen {
 /** My own screen. "asking": captured, but nobody sees it yet. "unsupported": this browser cannot capture one. */
 export type MyScreen = "off" | "asking" | "on" | "failed" | "unsupported";
 
+/** My own camera. "asking": the browser asks the person. */
+export type MyCamera = "off" | "asking" | "on" | "failed";
+
 export type CallView =
   | { phase: "connecting" }
   | { phase: "calling" }
@@ -46,6 +52,7 @@ export type CallView =
       since: number;
       screen: SharedScreen | undefined;
       myScreen: MyScreen;
+      myCamera: MyCamera;
     };
 
 /** One press on "Show my screen", until that screen is gone. */
@@ -78,14 +85,19 @@ export class Call {
   #since = 0;
   /** Screens of the others by the ID of their showing. LiveKit still lists a track while it announces that it is gone. */
   #screens = new Map<string, SharedScreen & { track: RemoteTrack; person: Participant }>();
+  /** Pictures of the others' cameras, for the same reason. */
+  #cameras = new Map<Participant, RemoteTrack>();
   /** The others in the call of a group, as the server says. */
   #others: { id: string; participant?: string }[] | undefined;
-  /** What the server said last: the last screen that was shown, and whether the other person shows it now. */
+  /** What the server said last: the last screen that was shown, and who shows it now, an account or "me". */
   latest = "";
-  #watching = false;
+  #presenter: string | undefined;
   #choosing = false;
   #showing: Showing | undefined;
   #captureFailed = false;
+  /** One press on "Turn on camera", until the camera is off. Without a track the browser still asks. sent: LiveKit has it. */
+  #camera: { track?: MediaStreamTrack; sent?: boolean } | undefined;
+  #cameraFailed = false;
 
   /** lost: the connection broke for good, or another window of this browser took the call over. */
   constructor(
@@ -115,7 +127,8 @@ export class Call {
    */
   async join(grant: string): Promise<"joined" | "stopped" | "signal" | "media"> {
     this.#show({ phase: "connecting" });
-    const room = new Room();
+    // A page sends only the sizes of its picture that somebody wants. Which ones, each page decides itself, see #showLive().
+    const room = new Room({ adaptiveStream: false, dynacast: true });
     this.#room = room;
     this.#listen(room);
     let signalled = false;
@@ -179,7 +192,7 @@ export class Call {
         void this.turns.take(showing.id, showing.after).then((turn) => {
           if (turn === "mine" && this.latest === showing.after) {
             this.latest = showing.id;
-            this.#watching = false;
+            this.#presenter = "me";
             this.#showLive();
           }
           // The capture ended meanwhile, perhaps before the server gave it the turn.
@@ -204,11 +217,60 @@ export class Call {
     if (this.#showing) this.#end(this.#showing);
   }
 
-  /** What the server says about the turns, and in a group about the others. The IDs of screens never come back, so an ID that is neither old nor new is a later one. */
-  follow(show: string, presenter: "me" | "other" | undefined, others?: { id: string; participant?: string }[]): void {
+  /**
+   * Turns the camera on or off. The page opens it itself and not through LiveKit, which would open a camera that stopped
+   * again by itself later. That needs a new action of the person.
+   */
+  async toggleCamera(): Promise<void> {
+    if (this.#camera) return this.#endCamera(this.#camera);
+    const room = this.#room;
+    if (!room) return;
+    const camera: { track?: MediaStreamTrack; sent?: boolean } = {};
+    // As with a screen, each step looks whether the person has turned it off or left meanwhile.
+    const over = () => this.#camera !== camera;
+    this.#camera = camera;
+    this.#cameraFailed = false;
+    this.#showLive();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        // A phone that is held upright can turn the sides around.
+        video: { facingMode: "user", width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 1280 }, frameRate: { ideal: 24, max: 30 } },
+      });
+      const track = stream.getVideoTracks()[0]!;
+      if (over()) return track.stop();
+      camera.track = track;
+      track.addEventListener("ended", () => this.#endCamera(camera, true));
+      this.#showLive();
+      // By default it is sent in several sizes, so that next to a document only the smallest one has to travel.
+      await room.localParticipant.publishTrack(track, { source: Track.Source.Camera });
+      camera.sent = true;
+    } catch {
+      this.#endCamera(camera, true);
+    }
+  }
+
+  /** Also runs when the camera is unplugged or its permission taken back. */
+  #endCamera(camera: { track?: MediaStreamTrack }, failed = false): void {
+    if (this.#camera !== camera) return;
+    this.#camera = undefined;
+    this.#cameraFailed = failed;
+    const { track } = camera;
+    if (track) {
+      track.stop();
+      // If it is still being published, #listen() deals with the outcome.
+      this.#room?.localParticipant.unpublishTrack(track).catch(() => {});
+    }
+    this.#showLive();
+  }
+
+  /**
+   * What the server says about the turns, and in a group about the others. The presenter is an account, or "me" for this
+   * window. The IDs of screens never come back, so an ID that is neither old nor new is a later one.
+   */
+  follow(show: string, presenter: string | undefined, others?: { id: string; participant?: string }[]): void {
     this.#others = others;
     this.latest = show;
-    this.#watching = presenter === "other";
+    this.#presenter = presenter;
     const showing = this.#showing;
     // The request for it reached the server after this page had given up.
     if (presenter === "me" && show !== showing?.id) this.turns.giveBack(show);
@@ -240,7 +302,10 @@ export class Call {
     this.#microphone?.stop();
     this.#showing?.capture?.stop();
     this.#showing = undefined;
+    this.#camera?.track?.stop();
+    this.#camera = undefined;
     this.#screens.clear();
+    this.#cameras.clear();
     const room = this.#room;
     this.#room = undefined;
     void room?.disconnect();
@@ -260,15 +325,29 @@ export class Call {
     ] as const) {
       room.on(event, update);
     }
-    room.on(RoomEvent.TrackSubscribed, (track, { trackName }, person) => {
+    // The camera can be off again before LiveKit has published it. After a long interruption LiveKit also publishes everything anew.
+    room.on(RoomEvent.LocalTrackPublished, ({ source, track }) => {
+      if (source !== Track.Source.Camera || !track || track.mediaStreamTrack === this.#camera?.track) return;
+      room.localParticipant.unpublishTrack(track).catch(() => {});
+    });
+    // It does not say if it could not do that. Nobody shall believe that the others see them.
+    room.on(RoomEvent.Reconnected, () => {
+      const camera = this.#camera;
+      const sent = [...room.localParticipant.videoTrackPublications.values()].some(({ track }) => track && track.mediaStreamTrack === camera?.track);
+      if (camera?.sent && !sent) this.#endCamera(camera, true);
+    });
+    room.on(RoomEvent.TrackSubscribed, (track, { trackName, source }, person) => {
       if (track.kind === Track.Kind.Audio) document.body.append(track.attach());
-      else if (this.#room === room) {
+      else if (this.#room !== room) return;
+      else if (source === Track.Source.Camera) this.#cameras.set(person, track);
+      else if (source === Track.Source.ScreenShare) {
         this.#screens.set(trackName, { name: nameOf(person), video: track.mediaStreamTrack, track, person });
       }
       update();
     });
-    room.on(RoomEvent.TrackUnsubscribed, (track, { trackName }) => {
+    room.on(RoomEvent.TrackUnsubscribed, (track, { trackName }, person) => {
       for (const element of track.detach()) element.remove();
+      if (this.#cameras.get(person) === track) this.#cameras.delete(person);
       if (this.#screens.get(trackName)?.track === track) this.#screens.delete(trackName);
       update();
     });
@@ -290,29 +369,39 @@ export class Call {
     const room = this.#room;
     if (!room) return;
     const others = [...room.remoteParticipants.values()];
-    // In a group nobody is heard who is not in the call for the server, also if LiveKit still lets them speak.
     for (const p of others) {
+      // In a group nobody is heard who is not in the call for the server, also if LiveKit still lets them speak.
       const stranger = this.#others !== undefined && !this.#others.some(({ participant }) => participant === p.identity);
       for (const { track } of p.audioTrackPublications.values()) {
         for (const element of track?.attachedElements ?? []) element.muted = stranger;
       }
+      // While anybody shows a document, the network is for the voices first, then for the document, and only then for faces.
+      p.getTrackPublication(Track.Source.Camera)?.setVideoQuality(this.#presenter ? VideoQuality.LOW : VideoQuality.HIGH);
     }
     if (this.#since === 0) return;
-    const person = (p: Participant): Person => ({
-      id: p.identity,
-      name: nameOf(p),
-      me: p === room.localParticipant,
-      speaking: p.isSpeaking && p.isMicrophoneEnabled,
-      muted: !p.isMicrophoneEnabled,
-    });
     const lost = (p: Participant) => p.connectionQuality === ConnectionQuality.Lost;
+    const person = (p: Participant): Person => {
+      const me = p === room.localParticipant;
+      return {
+        id: p.identity,
+        name: nameOf(p),
+        me,
+        speaking: p.isSpeaking && p.isMicrophoneEnabled,
+        muted: !p.isMicrophoneEnabled,
+        camera: me ? this.#camera?.track : lost(p) ? undefined : this.#cameras.get(p)?.mediaStreamTrack,
+      };
+    };
     // In a group the server knows who belongs here, and one person's trouble is not everybody's.
     const group = this.#others?.map(({ id, participant }): Person => {
       const p = participant === undefined ? undefined : room.remoteParticipants.get(participant);
       if (p && !lost(p)) return { ...person(p), id };
       return { id, me: false, speaking: false, muted: false, state: participant === undefined ? "rings" : "connecting" };
     });
-    const screen = this.#watching && !this.#showing?.mine ? this.#screens.get(this.latest) : undefined;
+    const watching = this.#presenter !== undefined && this.#presenter !== "me" && !this.#showing?.mine;
+    const shown = watching ? this.#screens.get(this.latest) : undefined;
+    // In a group it must come from the one whose turn it is.
+    const from = this.#others?.find(({ id }) => id === this.#presenter)?.participant;
+    const screen = this.#others && shown?.person.identity !== from ? undefined : shown;
     this.#show({
       phase: "live",
       people: group ? [...group, person(room.localParticipant)] : [room.localParticipant, ...others].map(person),
@@ -324,6 +413,7 @@ export class Call {
       screen: screen && lost(screen.person) ? undefined : screen,
       myScreen: this.#showing?.mine ? "on" : this.#showing?.capture ? "asking"
         : !canCapture ? "unsupported" : this.#captureFailed ? "failed" : "off",
+      myCamera: this.#camera?.track ? "on" : this.#camera ? "asking" : this.#cameraFailed ? "failed" : "off",
     });
   }
 

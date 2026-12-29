@@ -49,18 +49,22 @@ export function Screen({ call, hangUp, contact, me }: { call: Call; contact: Con
     case "calling":
       return <Ringing contact={contact} me={me} status={t.calling}><HangUp act={hangUp} /></Ringing>;
     case "live": {
-      const { screen, myScreen, people } = view;
+      const { screen, myScreen, myCamera, people } = view;
       const peer = people.find((person) => !person.me);
-      const waiting = !members && !peer && !screen;
-      const alone = members && people.every(({ me: mine, state }) => mine || state === "rings");
+      // Two people without cameras stand side by side as large as they can.
+      const gallery = !screen && (!!members || people.some((person) => person.camera));
+      const waiting = !gallery && !peer && !screen;
+      const alone = members ? people.every(({ me: mine, state }) => mine || state === "rings") : gallery && !peer;
       const canShow = myScreen === "off" || myScreen === "failed";
       const mic = view.muted ? t.unmute : t.mute;
+      const filming = myCamera === "on" || myCamera === "asking";
+      const camera = filming ? t.cameraOff : t.cameraOn;
       const accountOf = ({ id, name = "", me: mine }: Person) =>
         mine ? me : members ? members.find((member) => member.id === id) ?? { id, name } : { ...contact, name };
       const roster = (
-        <ul class={screen ? "roster" : members ? "people gallery" : "people"} style={members && grid(people.length)} role="list"
+        <ul class={screen ? "roster" : gallery ? "people gallery" : "people"} style={gallery ? grid(people.length) : undefined} role="list"
           aria-label={t.participants} tabIndex={screen && members ? 0 : undefined}>
-          {people.map((person) => <Caller key={person.id} person={person} account={accountOf(person)} small={!!members && !screen} />)}
+          {people.map((person) => <Caller key={person.id} person={person} account={accountOf(person)} small={gallery} />)}
         </ul>
       );
       return (
@@ -70,14 +74,15 @@ export function Screen({ call, hangUp, contact, me }: { call: Call; contact: Con
           <header class="call-info">
             {screen ? (
               <p class="source" role="status">{t.screenOf(screen.name)}</p>
-            ) : (members || peer) && (
-              <h1><bdi>{members ? contact.name : peer!.name}</bdi></h1>
+            ) : !waiting && (
+              <h1><bdi>{members || !peer ? contact.name : peer.name}</bdi></h1>
             )}
             <Clock since={view.since} />
-            {alone && <p role="status">{t.waitingOthers}</p>}
+            {alone && <p role="status">{members ? t.waitingOthers : t.waiting}</p>}
             {myScreen === "failed" && <p role="status"><Icon name="info" />{t.screenFailed}</p>}
             {view.reconnecting && <p role="status"><Icon name="network" />{t.reconnecting}</p>}
           </header>
+          {myCamera === "failed" && <p class="notice camera-error" role="status">{t.noCamera}</p>}
           {screen ? roster : (
             <div class="stage">
               {waiting && (
@@ -99,6 +104,9 @@ export function Screen({ call, hangUp, contact, me }: { call: Call; contact: Con
           <footer class="actions">
             <button class="round" aria-label={mic} title={mic} aria-pressed={view.muted} onClick={() => call.setMuted(!view.muted)}>
               <Icon name={view.muted ? "micOff" : "mic"} />
+            </button>
+            <button class="round" aria-label={camera} title={camera} aria-pressed={filming} onClick={() => call.toggleCamera()}>
+              <Icon name={filming ? "camera" : "cameraOff"} />
             </button>
             {canShow && (
               <button class="round" aria-label={t.showScreen} title={t.showScreen} onClick={() => call.showScreen()}>
@@ -244,18 +252,35 @@ export function Trio({ members, large }: { members: Account[]; large?: boolean }
   );
 }
 
-/** small: in a group a sign on the portrait has to be enough. */
-function Caller({ person: { me, speaking, muted, state }, account, small }: { person: Person; account: Account | Contact; small?: boolean }) {
+/** What a camera sees, in its own shape: that changes when somebody turns a phone. */
+function Picture({ track, children }: { track: MediaStreamTrack; children: ComponentChildren }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [ratio, setRatio] = useState(4 / 3);
+  useEffect(() => {
+    video.current!.srcObject = new MediaStream([track]);
+  }, [track]);
+  return (
+    <div class="film" aria-hidden="true" style={{ "--ratio": ratio }}>
+      <video ref={video} autoplay muted playsInline
+        onResize={({ currentTarget: { videoWidth, videoHeight } }) => videoHeight && setRatio(videoWidth / videoHeight)} />
+      {children}
+    </div>
+  );
+}
+
+/** small: in the gallery a sign on the portrait has to be enough. */
+function Caller({ person: { me, speaking, muted, state, camera }, account, small }: { person: Person; account: Account | Contact; small?: boolean }) {
   const { name } = account;
   const members = "members" in account && account.members;
   const off = small && muted;
   const icon = state === "rings" ? "phone" : state ? "network" : off ? "micOff" : speaking ? "voice" : undefined;
+  const sign = icon && <span class={off ? "voice off" : "voice"}><Icon name={icon} /></span>;
   return (
     <li class={me ? "self" : state} aria-current={speaking || undefined}>
-      {members ? <Trio members={members} large /> : (
+      {camera ? <Picture track={camera}>{sign}</Picture> : members ? <Trio members={members} large /> : (
         <div class={`avatar ${tint(account)}`} aria-hidden="true">
           {initials(name)}
-          {icon && <span class={off ? "voice off" : "voice"}><Icon name={icon} /></span>}
+          {sign}
         </div>
       )}
       <div class="identity">
@@ -294,6 +319,8 @@ const paths = {
   hangUp: "M1 13C5 6 19 6 23 13c.6 1 .2 2.1-.8 2.5l-3.8 1.4c-1 .4-2-.2-2.2-1.2l-.5-2.6a13 13 0 0 0-7.4 0l-.5 2.6c-.2 1-1.2 1.6-2.2 1.2l-3.8-1.4C.8 15.1.4 14 1 13Z",
   mic: "M8.75 5a3.25 3.25 0 0 1 6.5 0v6a3.25 3.25 0 0 1-6.5 0ZM5 10v1a7 7 0 0 0 14 0v-1m-7 8v4m-4 0h8",
   micOff: "M3 3l18 18M9 5a3.5 3.5 0 0 1 6.5 1v4M8.5 8.5V11a3.5 3.5 0 0 0 5.8 2.7M5 11a7 7 0 0 0 11.6 5.3M19 11q0 1.5-.5 2.5M12 18v4m-3 0h6",
+  camera: "M4 5h10q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM16 10l6-4v12l-6-4",
+  cameraOff: "M3 3l18 18M9 5h5q2 0 2 2v5M16 10l6-4v11M4 5Q2 5 2 7v10q0 2 2 2h10q2 0 2-2v-1",
   share: "M3 4h18q1 0 1 1v11q0 1-1 1H3q-1 0-1-1V5q0-1 1-1ZM12 17v4m-5 0h10M12 14V7m-3 3 3-3 3 3",
   stop: "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z",
   info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v5m0-9v.3",

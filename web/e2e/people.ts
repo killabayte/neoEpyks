@@ -71,7 +71,7 @@ export async function fresh(browser: Browser, options?: BrowserContextOptions): 
   return context;
 }
 
-/** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), its microphones and its tones. */
+/** Accepts an invitation in a browser of its own, which keeps its peer connections for heard(), its microphones, its cameras and its tones. */
 export async function enter(browser: Browser, link: string, name: string, options: BrowserContextOptions = {}): Promise<Page> {
   const context = await fresh(browser, { permissions: ["microphone"], ...options });
   await context.addInitScript((own) => {
@@ -99,10 +99,14 @@ export async function enter(browser: Browser, link: string, name: string, option
       }
     };
     const microphones: MediaStreamTrack[] = ((window as any).microphones = []);
+    const cameras: MediaStreamTrack[] = ((window as any).cameras = []);
     const open = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
     if (open) navigator.mediaDevices.getUserMedia = async (options) => {
       const stream = await open(options);
-      microphones.push(...stream.getTracks());
+      microphones.push(...stream.getAudioTracks());
+      cameras.push(...stream.getVideoTracks());
+      // A person can take a long time to answer the browser's question. See camera.spec.ts.
+      if (options?.video) await (window as any).question;
       return stream;
     };
     const ringing = ((window as any).ringing = new Set<AudioContext>());
@@ -112,7 +116,7 @@ export async function enter(browser: Browser, link: string, name: string, option
         return super.createOscillator();
       }
     };
-  }, [17880, 17890].map((port) => `stun:${stun(port)}`));
+  }, [17880, 17890, 17893].map((port) => `stun:${stun(port)}`));
   const page = await context.newPage();
   await page.goto(link);
   if (link.includes("device")) await button(page, "Continue on this device").click();
@@ -237,6 +241,38 @@ export const screen = (page: Page, of = "Alice") => page.getByLabel(new RegExp(`
 /** The state of every microphone that the page opened. */
 export const microphones = (page: Page): Promise<string[]> =>
   page.evaluate(() => (window as any).microphones.map(({ readyState }: MediaStreamTrack) => readyState));
+
+/** The state of every camera that the page opened. */
+export const cameras = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as any).cameras.map(({ readyState }: MediaStreamTrack) => readyState));
+
+/** Lets the browser open the camera without a question. */
+export const allowCamera = (...pages: Page[]) =>
+  Promise.all(pages.map((page) => page.context().grantPermissions(["microphone", "camera"], { origin: site })));
+
+/** Whether every picture on the page moves. Chrome's false camera shows a clock. */
+export const moves = async (page: Page) => {
+  const times = () => page.locator("video").evaluateAll((videos: HTMLVideoElement[]) => videos.map((video) => video.getVideoPlaybackQuality().totalVideoFrames));
+  const before = await times();
+  await page.waitForTimeout(500);
+  const after = await times();
+  return after.length > 0 && after.every((frames, i) => frames > before[i]!);
+};
+
+/**
+ * The width of the picture that arrives from the only other camera. Which of the larger sizes it is depends on the network
+ * and on how busy this computer is.
+ */
+export const face = (page: Page): Promise<number> =>
+  page.locator("li:not(.self) .film video").evaluate((video: HTMLVideoElement) => video.videoWidth);
+
+/** The width of every size of its own camera that the page sends. */
+export const sent = (page: Page): Promise<number[]> =>
+  page.evaluate(() => ((window as any).connections as RTCPeerConnection[]).filter(({ connectionState }) => connectionState !== "closed")
+    .flatMap((connection) => connection.getSenders()).filter(({ track }) => (window as any).cameras.includes(track))
+    .flatMap((sender) => sender.getParameters().encodings.filter(({ active }) => active)
+      .map(({ scaleResolutionDownBy = 1 }) => Math.round(sender.track!.getSettings().width! / scaleResolutionDownBy)))
+    .sort((a, b) => a - b));
 
 /** The sound energy that arrives from the other side within two seconds. */
 export async function heard(page: Page): Promise<number> {

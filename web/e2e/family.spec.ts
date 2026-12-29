@@ -331,6 +331,24 @@ test("nobody is heard who is not in the call for the server", async ({ browser }
   await expect.poll(silent).toEqual([false, true]);
 });
 
+test("a screen counts only from the person whose turn it is", async ({ browser }) => {
+  const [[papa, mama, brother], [Papa]] = await family(browser);
+  await button(papa, "Call").click();
+  for (const page of [mama, brother]) await button(page, "Answer").click();
+  await openDocument(mama);
+  await show(mama);
+  await expect(screen(brother, "Mama")).toBeVisible();
+  await brother.route("**/api/home", async (route) => {
+    const response = await route.fetch();
+    const home = await response.json();
+    const family = home.people.find(({ members }: { members?: object }) => members);
+    if (home.call) home.call.presenter = family.members.find(({ name }: { name: string }) => name === Papa).id;
+    await route.fulfill({ response, json: home }).catch(() => {}); // the test can be over
+  });
+  await look(brother);
+  await expect(screen(brother, "Mama")).toHaveCount(0);
+});
+
 test("long names leave room for the call", async ({ browser }) => {
   const [[papa, mama], names, group] = await family(browser);
   const long = Array.from({ length: 12 }, (_, i) => ({ id: `guest${i}`, name: `Alexandra Constantinopolskaya-Longname ${i}` }));

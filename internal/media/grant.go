@@ -41,7 +41,7 @@ type videoGrant struct {
 	CanPublishData    bool     `json:"canPublishData"`
 }
 
-// Grant lets one participant join one call, speak and show a screen in it, nothing else.
+// Grant lets one participant join one call, speak, and show a face and a screen in it, nothing else.
 func (k Keys) Grant(room, participant, name string) (string, error) {
 	now := time.Now()
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims{
@@ -57,7 +57,7 @@ func (k Keys) Grant(room, participant, name string) (string, error) {
 			Room:              room,
 			CanSubscribe:      true,
 			CanPublish:        true,
-			CanPublishSources: []string{"microphone", "screen_share"},
+			CanPublishSources: []string{"microphone", "camera", "screen_share"},
 		},
 	}).SignedString([]byte(k.Secret))
 }

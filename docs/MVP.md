@@ -10,7 +10,7 @@ Decided on 27 December 2026. [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) v1.1 stays the
 | --- | --- |
 | An invitation link, a name, a browser that is remembered, a list of people | Phone numbers, passwords and a public directory never come |
 | Direct text conversations with ordered history, also for someone who is offline | Files, reactions, read receipts. Group conversations were added right after the MVP ([issue 16](https://github.com/killabayte/neoEpyks/issues/16)) |
-| One-to-one voice calls: ring, answer, decline, cancel, mute, missed | Camera, a ring while the app is closed. Group calls were added right after the MVP ([issue 17](https://github.com/killabayte/neoEpyks/issues/17)) |
+| One-to-one voice calls: ring, answer, decline, cancel, mute, missed | A ring while the app is closed. Group calls ([issue 17](https://github.com/killabayte/neoEpyks/issues/17)) and cameras ([issue 15](https://github.com/killabayte/neoEpyks/issues/15)) were added right after the MVP |
 | Screen sharing in either direction, one presenter at a time, with zoom and full screen. A browser without screen capture can only watch | A shared pointer, native apps |
 | Invite and revoke on the command line, backup and restore | Federation, agents |
 
@@ -36,7 +36,7 @@ The interface speaks English and Russian. Whoever creates an invitation can choo
 
 The client shows this sentence before a person joins:
 
-> This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.
+> This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see your camera and shared screens.
 
 The sentence holds for a deployed server, where HTTPS is mandatory. The local trial of `make dev` has no HTTPS: signalling and grants travel unencrypted, but only inside the one computer it listens on.
 

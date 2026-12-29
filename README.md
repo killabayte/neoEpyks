@@ -4,7 +4,7 @@ An open-source family messenger in the spirit of the old Skype, on your own serv
 
 **Status: [MVP](docs/MVP.md) in progress.** On one computer people can join, write to each other, talk and share a screen. You can also install the messenger on a server. In a local network test, calls carried sound in both directions even when only TCP port 443 was open. We still have to try a call between two different networks ([issue 2](https://github.com/killabayte/neoEpyks/issues/2)) and check that people can understand each other through the relay ([issue 3](https://github.com/killabayte/neoEpyks/issues/3)). It is not ready for everyday family use yet.
 
-> This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see shared screens.
+> This pilot encrypts traffic in transit but does not use end-to-end encryption, so the server operator can read your messages, hear your calls and see your camera and shared screens.
 
 ## Try it on your computer
 
@@ -159,6 +159,8 @@ If the call cannot connect, try another network, for example mobile data instead
 During a call, a short loss of the connection can heal by itself. The page says when it is reconnecting. Sound may be absent for a while. If the call ends, you can call again with one press.
 
 Calls ring only while the page is open, and a browser may keep a page silent until somebody has clicked in it once. A restart of the server ends all calls, without a line about them.
+
+**Turn on camera** shows your face to the others. It is off when a call begins, and only a press turns it on. If the browser refuses or there is no camera, the call goes on without it. While somebody shows a screen, the faces become small, so the network carries the document first.
 
 **Show my screen** opens the browser's own picker: choose the window with the document. One screen is shown at a time. If the other person is showing theirs, yours takes its place, and they can take over again in the same way. If the page of the person who shows is loaded again or loses its connection, their screen is not shown any more until they press the button again. On macOS the system may first ask you to allow the browser to record the screen. A browser without screen capture, today for example Chrome on Android, can only watch ([browser support](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia#browser_compatibility)).
 

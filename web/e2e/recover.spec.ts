@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { aliceAndBob, button, call, contact, couple, enter, everybodyLeaves, heard, household, invite, line, look, messages, microphones, noWay } from "./people";
+import { aliceAndBob, button, call, cameras, contact, couple, enter, everybodyLeaves, heard, household, invite, line, look, messages, microphones, moves, noWay, sent } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -71,6 +71,83 @@ test("a short failure of LiveKit heals, and after a long one both can call again
     await button(bob, "Call again").click();
     await button(alice, "Answer").click();
     await talk(alice, bob);
+  } finally {
+    await stop();
+    await stopMedia();
+  }
+});
+
+test("after a failure of LiveKit a camera is on for everybody or for nobody", async ({ browser }) => {
+  test.slow();
+  const home = household(18091, 17893);
+  let stopMedia = await home.startMedia();
+  const stop = await home.start();
+  const fails = async () => {
+    await stopMedia();
+    await expect(reconnecting(alice)).toBeVisible();
+    stopMedia = await home.startMedia();
+  };
+  let alice!: Page;
+  try {
+    const camera = { permissions: ["microphone", "camera"] };
+    alice = await enter(browser, home.invite(), "Alice", camera);
+    const bob = await enter(browser, home.invite(), "Bob", camera);
+    // While this is closed, LiveKit's words after its first one wait in front of the page.
+    let gate: { words: number; opened: Promise<void> } | undefined;
+    await alice.routeWebSocket(/\/rtc/, (socket) => {
+      let first = true;
+      const server = socket.connectToServer();
+      server.onMessage(async (word) => {
+        const held = first ? undefined : gate;
+        first = false;
+        if (held) held.words++;
+        await held?.opened;
+        socket.send(word);
+      });
+    });
+    await look(alice);
+    await contact(alice, "Bob").click();
+    await call(alice, bob);
+    const film = bob.locator("li:not(.self) .film");
+    await button(alice, "Turn on camera").click();
+    await expect(film).toHaveCount(1);
+
+    // It comes back by itself.
+    await fails();
+    await talk(alice, bob);
+    await expect(film).toHaveCount(1);
+    await expect.poll(() => moves(bob)).toBe(true);
+    await expect.poll(() => sent(alice)).toEqual([320, 640, 1280]);
+
+    // She turns it off while LiveKit publishes it anew.
+    let open = () => {};
+    gate = { words: 0, opened: new Promise<void>((resolve) => (open = resolve)) };
+    await fails();
+    await expect.poll(() => gate!.words, { timeout: 25_000 }).toBeGreaterThan(0);
+    await button(alice, "Turn off camera").click();
+    gate = undefined;
+    open();
+    await talk(alice, bob);
+    expect(await cameras(alice)).toEqual(["ended"]);
+    await expect.poll(() => sent(alice)).toEqual([]);
+    await expect(film).toHaveCount(0);
+    await button(alice, "Turn on camera").click();
+    await expect(film).toHaveCount(1);
+    await expect.poll(() => sent(alice)).toEqual([320, 640, 1280]);
+
+    // LiveKit cannot publish it any more.
+    await alice.evaluate(() => {
+      const { addTransceiver } = RTCPeerConnection.prototype;
+      RTCPeerConnection.prototype.addTransceiver = function (track, options) {
+        if ((window as any).cameras.includes(track)) throw new Error("no camera any more");
+        return addTransceiver.call(this, track, options);
+      };
+    });
+    await fails();
+    await expect(alice.getByText("The camera is not available")).toBeVisible({ timeout: 25_000 });
+    expect(await cameras(alice)).toEqual(["ended", "ended"]);
+    await talk(alice, bob);
+    await expect(film).toHaveCount(0);
   } finally {
     await stop();
     await stopMedia();
