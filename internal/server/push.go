@@ -13,44 +13,44 @@ import (
 
 // hush says why a call does not ring for a person any more.
 type hush struct {
-	what string // answered, declined or missed
-	by   string // the device that did it, and knows
+	what  string    // answered, declined or missed
+	by    string    // the device that did it, and knows
+	until time.Time // no browser needs it afterwards
 }
 
-// takeBack is how long a push service tries to tell a browser that a call does not ring any more.
-const takeBack = 2 * time.Minute
+// quiet ends the ringing for a person. It happens once in a call.
+func (s *side) quiet(what, by string) {
+	s.over <- hush{what, by, time.Now().Add(2 * time.Minute)}
+}
 
 // wake accompanies a call while it rings for one person. It tells every browser that asked for it, and later the same ones
-// that it is over, if they still want to know. Which word arrives first does not matter: a browser asks ringing() before it
-// shows a call.
+// that it is over, if they still want to know. A browser that comes later has its page open. Which word arrives first does not
+// matter: a browser asks ringing() before it shows a call.
 func (p people) wake(account, call string, until time.Time, over <-chan hush) {
-	told := map[string]string{}
-	p.tell(account, call, "ring", until, func(browser store.Push) bool {
-		if len(over) > 0 {
-			return false
-		}
-		told[browser.Device] = browser.Endpoint
-		return true
-	})
+	told := map[store.Push]bool{}
+	p.tell(account, call, "ring", until, func(store.Push) bool { return len(over) == 0 }, func(browser store.Push) { told[browser] = true })
+	if len(told) == 0 {
+		return
+	}
 	why := <-over
-	p.tell(account, call, why.what, time.Now().Add(takeBack), func(browser store.Push) bool {
-		return browser.Device != why.by && browser.Endpoint == told[browser.Device]
-	})
+	p.tell(account, call, why.what, why.until, func(browser store.Push) bool { return browser.Device != why.by && told[browser] }, nil)
 }
 
-// tell sends one word to the browsers of a person for which it is meant.
-func (p people) tell(account, call, what string, until time.Time, meant func(store.Push) bool) {
+// tell sends one word to the browsers of a person for which it is meant. Both functions get them without the language, which can
+// change at any time.
+func (p people) tell(account, call, what string, until time.Time, meant func(store.Push) bool, sent func(store.Push)) {
 	browsers, err := p.store.Pushes(account)
 	if err != nil {
 		log.Printf("push: %v", err)
 	}
 	for _, browser := range browsers {
+		message, _ := json.Marshal(map[string]string{
+			"kind": what, "call": call, "device": browser.Device, "language": browser.Language})
+		browser.Language = ""
 		if !meant(browser) {
 			continue
 		}
-		message, _ := json.Marshal(map[string]string{
-			"kind": what, "call": call, "device": browser.Device, "language": browser.Language})
-		p.push.Send(browser, message, until, func(err error) {
+		err := p.push.Send(browser, message, until, func(err error) {
 			if errors.Is(err, push.ErrGone) {
 				err = p.store.Forget(browser)
 			}
@@ -58,6 +58,11 @@ func (p people) tell(account, call, what string, until time.Time, meant func(sto
 				log.Printf("push: %v", err)
 			}
 		})
+		if err != nil {
+			log.Printf("push: %v", err)
+		} else if sent != nil {
+			sent(browser)
+		}
 	}
 }
 

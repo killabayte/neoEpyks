@@ -49,8 +49,10 @@ func household(t *testing.T) (*pushtest.Service, *push.Sender) {
 
 // send waits for the result.
 func send(sender *push.Sender, to store.Push, message string, needed time.Duration) error {
-	done := make(chan error)
-	sender.Send(to, []byte(message), time.Now().Add(needed), func(err error) { done <- err })
+	done := make(chan error, 1)
+	if err := sender.Send(to, []byte(message), time.Now().Add(needed), func(err error) { done <- err }); err != nil {
+		return err
+	}
 	return <-done
 }
 
@@ -114,29 +116,30 @@ func (failing) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestWhatDoesNotFitIsNotKeptForLater(t *testing.T) {
 	service, sender := household(t)
-	release := make(chan struct{})
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
 	service.Answers = func(name string) (int, http.Header) {
-		<-release
-		return 500, nil
+		if name == "slow" {
+			<-hold
+			return 500, nil
+		}
+		return 0, nil
 	}
-	browser := service.Subscribe("a")
-	var full error
-	var started sync.WaitGroup
-	for full == nil {
-		begun := make(chan error, 1)
-		started.Add(1)
-		sender.Send(browser, []byte("{}"), time.Now().Add(time.Minute), func(err error) { begun <- err; started.Done() })
-		select {
-		case full = <-begun:
-		default:
+	slow, browser := service.Subscribe("slow"), service.Subscribe("a")
+	var all sync.WaitGroup
+	for i := range 100 {
+		all.Add(1)
+		if err := sender.Send(slow, []byte("{}"), time.Now().Add(time.Minute), func(error) { all.Done() }); err != nil {
+			t.Fatalf("message %d: %v", i+1, err)
 		}
 	}
-	if !strings.Contains(full.Error(), "too many") {
-		t.Errorf("%v", full)
+	err := sender.Send(browser, []byte("{}"), time.Now().Add(time.Minute), func(error) { t.Error("it was sent after all") })
+	if err == nil || !strings.Contains(err.Error(), "too many") {
+		t.Errorf("%v", err)
 	}
-	close(release)
-	started.Wait()
-	service.Answers = nil
+	release()
+	all.Wait()
 	if err := send(sender, browser, "{}", time.Minute); err != nil {
 		t.Errorf("afterwards: %v", err)
 	}
@@ -168,6 +171,7 @@ func TestOnlyKnownPushServices(t *testing.T) {
 		"https://example.org/?https://fcm.googleapis.com/fcm/send/a": false,
 		"https://127.0.0.1/fcm":                                      false,
 		"https://fcm.googleapis.com/fcm/send/abc#":                   false,
+		"https://WNS2-par02p.notify.windows.com/w/?token=abc":        false,
 		"HTTPS://fcm.googleapis.com/fcm/send/abc":                    false,
 		"https://fcm.googleapis.com/fcm/send/abc#part":               false,
 		"": false,

@@ -323,7 +323,7 @@ func (cs *calls) take(c *call, s *side, me store.Session, page string, attempt i
 	now := time.Now()
 	if s.state != in {
 		if s.state == rings {
-			s.over <- hush{"answered", me.Device}
+			s.quiet("answered", me.Device)
 		}
 		if c.answered.IsZero() && c.count(in) > 0 {
 			c.answered = now
@@ -414,9 +414,9 @@ func (cs *calls) release(c *call, s *side, interrupted bool, by string) {
 	case s.state == out:
 		return
 	case s.state == rings && by != "" && !interrupted:
-		s.over <- hush{"declined", by}
+		s.quiet("declined", by)
 	case s.state == rings:
-		s.over <- hush{"missed", by}
+		s.quiet("missed", by)
 	}
 	if s.state == in && !c.answered.IsZero() {
 		cs.last[s.device.Device] = &lastCall{c.id, s.page, interrupted}

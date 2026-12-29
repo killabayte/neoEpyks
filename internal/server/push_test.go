@@ -1,11 +1,15 @@
 package server
 
 import (
+	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -256,14 +260,82 @@ func TestWhoeverComesOrGoesWhileItRings(t *testing.T) {
 	h.ask("b4", "DELETE", "/api/push", nil, nil)
 	h.act("a1", call.ID, "end")
 	h.arrive(call.ID, "b2 missed")
+
+	// Another language does not make it another browser, other keys do.
+	h.listens("b4")
+	call, _ = h.call("a1", "b2")
+	h.arrive(call.ID, "b2 ring", "b4 ring")
+	browsers, _ := h.store.Pushes(h.who["b2"].ID)
+	for _, browser := range browsers {
+		browser.Language = "ru"
+		if browser.Device == h.who["b4"].Device {
+			browser.Auth = h.pushes.Subscribe("b4").Auth
+		}
+		if err := h.store.Subscribe(browser); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.act("a1", call.ID, "end")
+	if got := h.pushes.Arrived(1); len(got) != 1 || got[0].To != "b2" || got[0].Kind != "missed" || got[0].Language != "ru" {
+		t.Errorf("%+v", got)
+	}
+}
+
+// Whoever did not hear that it rings does not hear that it is over.
+func TestARingThatNobodyHears(t *testing.T) {
+	h := newPair(t)
+	p := people{store: h.store, push: h.sender}
+	// wake has to return although nobody ends the call.
+	wake := func(until time.Time, over chan hush) {
+		t.Helper()
+		returned := make(chan struct{})
+		go func() {
+			p.wake(h.who["b2"].ID, "call", until, over)
+			close(returned)
+		}()
+		select {
+		case <-returned:
+		case <-time.After(5 * time.Second):
+			t.Fatal("still waits for the end of the call")
+		}
+	}
+	over := make(chan hush, 1)
+	over <- hush{"missed", "", time.Now().Add(time.Minute)}
+	wake(time.Now().Add(time.Minute), over)                        // it is over already
+	wake(time.Now().Add(900*time.Millisecond), make(chan hush, 1)) // almost
+
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
+	h.pushes.Answers = func(name string) (int, http.Header) {
+		if name == "slow" {
+			<-hold
+			return 500, nil
+		}
+		return 0, nil
+	}
+	slow := h.pushes.Subscribe("slow")
+	var all sync.WaitGroup
+	for range 100 {
+		all.Add(1)
+		if err := h.sender.Send(slow, []byte("{}"), time.Now().Add(time.Minute), func(error) { all.Done() }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wake(time.Now().Add(time.Minute), make(chan hush, 1)) // no place
+	release()
+	all.Wait()
+	h.arrive("")
 }
 
 func TestAPushServiceHoldsUpNobody(t *testing.T) {
 	h := newPair(t)
-	release := make(chan struct{})
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
 	h.pushes.Answers = func(name string) (int, http.Header) {
 		if name == "b2" {
-			<-release
+			<-hold
 		}
 		return 0, nil
 	}
@@ -274,9 +346,30 @@ func TestAPushServiceHoldsUpNobody(t *testing.T) {
 	if took := time.Since(start); took > 3*time.Second {
 		t.Errorf("took %v", took)
 	}
-	close(release)
+	release()
 	h.arrive(call.ID, "b2 answered", "b2 ring")
 	h.silent(call.ID, "b2") // whatever came last
+}
+
+// However late the server gets to it.
+func TestTheLastWordIsNeededForTwoMinutesAfterTheEnd(t *testing.T) {
+	h := newPair(t)
+	over := make(chan hush, 1)
+	go people{store: h.store, push: h.sender}.wake(h.who["b2"].ID, "call", time.Now().Add(time.Minute), over)
+	h.pushes.Arrived(2)
+	last := make(chan hush, 1)
+	(&side{over: last}).quiet("missed", "")
+	why := <-last
+	if left := time.Until(why.until); left < 119*time.Second || left > 2*time.Minute {
+		t.Errorf("needed for %v", left)
+	}
+	why.until = time.Now().Add(10500 * time.Millisecond)
+	over <- why
+	for _, m := range h.pushes.Arrived(2) {
+		if m.Kind != "missed" || m.TTL != "10" {
+			t.Errorf("%+v", m)
+		}
+	}
 }
 
 func TestAnAddressThatIsGone(t *testing.T) {
@@ -294,7 +387,9 @@ func TestAnAddressThatIsGone(t *testing.T) {
 		}
 		return ""
 	}
-	asked, release := make(chan string, 10), make(chan struct{})
+	asked, hold := make(chan string, 10), make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
 	h.pushes.Answers = func(name string) (int, http.Header) {
 		switch name {
 		case "busy":
@@ -302,7 +397,7 @@ func TestAnAddressThatIsGone(t *testing.T) {
 			return 500, nil
 		case "old":
 			asked <- name
-			<-release
+			<-hold
 			return 410, nil
 		case "gone":
 			return 410, nil
@@ -343,7 +438,7 @@ func TestAnAddressThatIsGone(t *testing.T) {
 	if code := h.subscribes("b2", fresh); code != 200 {
 		t.Fatal(code)
 	}
-	close(release) // only now the push service says that the old one is gone
+	release() // only now the push service says that the old one is gone
 	h.act("b2", call.ID, "end")
 	h.arrive(call.ID, "b3 declined")
 	if got := there(); got != fresh.Endpoint {
@@ -368,41 +463,64 @@ func TestAnAddressThatIsGone(t *testing.T) {
 // The rest of a request can come later than its beginning.
 func TestABrowserIsRevokedInTheMiddleOfARequest(t *testing.T) {
 	h := newPair(t)
-	rest, more := io.Pipe()
-	begun := make(chan struct{})
-	answered := make(chan int)
-	go func() {
-		r, _ := http.NewRequest("POST", h.url+"/api/calls", io.MultiReader(readerFunc(func([]byte) (int, error) {
+	begun, rest := make(chan struct{}), make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = &pausing{ReadCloser: r.Body, pause: sync.OnceFunc(func() {
 			close(begun)
-			return 0, io.EOF
-		}), strings.NewReader("{"), rest))
-		r.Header = http.Header{"Cookie": {sessionCookie + "=" + strings.Repeat("a1", 32)}, "Device": {h.who["a1"].Device}}
-		response, err := http.DefaultClient.Do(r)
-		if err != nil {
-			t.Error(err)
-			close(answered)
-			return
+			<-rest
+		})}
+		h.handler.ServeHTTP(w, r)
+	}))
+	defer slow.Close()
+	go func() {
+		defer close(rest)
+		select {
+		case <-begun:
+			if err := h.store.Revoke(h.who["a1"].Device); err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("the server did not read the request")
 		}
-		response.Body.Close()
-		answered <- response.StatusCode
 	}()
-	<-begun
-	time.Sleep(100 * time.Millisecond) // until the server has the beginning
-	h.store.Revoke(h.who["a1"].Device)
-	more.Write([]byte(`"account":"` + h.who["b2"].ID + `","page":"` + pageOf("a1") + `"}`))
-	more.Close()
-	if code := <-answered; code != 410 {
-		t.Errorf("a revoked browser calls: %d", code)
+	fast := h.url
+	h.url = slow.URL
+	if view, code := h.call("a1", "b2"); view != nil || code != 410 {
+		t.Errorf("a revoked browser calls: %d %+v", code, view)
 	}
+	h.url = fast
 	if view := h.current("b2"); view != nil {
 		t.Errorf("it rings: %+v", view)
 	}
-	h.pushes.Arrived(0)
+	h.arrive("")
 }
 
-type readerFunc func([]byte) (int, error)
+// pausing stops in front of the first byte.
+type pausing struct {
+	io.ReadCloser
+	pause func()
+}
 
-func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+func (p *pausing) Read(b []byte) (int, error) {
+	p.pause()
+	return p.ReadCloser.Read(b)
+}
+
+// Whoever announces more than the server wants gets an answer at once, and nobody waits for the rest.
+func TestARequestThatIsTooLong(t *testing.T) {
+	h := newHousehold(t)
+	line, err := net.Dial("tcp", strings.TrimPrefix(h.url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer line.Close()
+	line.SetDeadline(time.Now().Add(5 * time.Second))
+	fmt.Fprintf(line, "POST /api/calls HTTP/1.1\r\nHost: neod\r\nContent-Length: 200000\r\n\r\n%s", strings.Repeat(" ", 100_000))
+	all, err := io.ReadAll(line)
+	if !strings.HasPrefix(string(all), "HTTP/1.1 400 ") || err != nil {
+		t.Errorf("%q, %v", all, err)
+	}
+}
 
 func TestWhoeverIsSignedInListens(t *testing.T) {
 	h := newHousehold(t, "a1", "b2", "c4")

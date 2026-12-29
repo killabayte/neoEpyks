@@ -57,30 +57,30 @@ func New(keys store.PushKeys, contact string, transport http.RoundTripper) *Send
 func (s *Sender) Public() string { return s.keys.Public }
 
 // Send tries once, in the background, and then calls done. After until nobody needs the message any more, neither here nor at
-// the push service. Nothing waits here: what goes out later could reach a browser that somebody has revoked meanwhile.
-func (s *Sender) Send(to store.Push, message []byte, until time.Time, done func(error)) {
-	select {
-	case s.turns <- struct{}{}:
-	default:
-		done(errors.New("too many messages at once"))
-		return
-	}
-	go func() {
-		err := s.send(to, message, until)
-		<-s.turns
-		done(err)
-	}()
-}
-
-// The errors do not come from elsewhere. Those can contain the address, which is a secret of the browser.
-func (s *Sender) send(to store.Push, message []byte, until time.Time) error {
-	if !Valid(to) {
-		return errors.New("not a push service")
-	}
+// the push service. An error means that it does not even try. Nothing waits here: what goes out later could reach a browser
+// that somebody has revoked meanwhile.
+func (s *Sender) Send(to store.Push, message []byte, until time.Time, done func(error)) error {
 	left := int(time.Until(until).Seconds())
 	if left < 1 {
 		return errors.New("too late")
+	} else if !Valid(to) {
+		return errors.New("not a push service")
 	}
+	select {
+	case s.turns <- struct{}{}:
+	default:
+		return errors.New("too many messages at once")
+	}
+	go func() {
+		err := s.send(to, message, until, left)
+		<-s.turns
+		done(err)
+	}()
+	return nil
+}
+
+// The errors do not come from elsewhere. Those can contain the address, which is a secret of the browser.
+func (s *Sender) send(to store.Push, message []byte, until time.Time, left int) error {
 	ctx, cancel := context.WithDeadline(context.Background(), until)
 	defer cancel()
 	response, err := webpush.SendNotificationWithContext(ctx, message,
@@ -108,7 +108,7 @@ func (s *Sender) send(to store.Push, message []byte, until time.Time) error {
 func Valid(to store.Push) bool {
 	address, err := url.Parse(to.Endpoint)
 	if err != nil || address.Scheme != "https" || address.User != nil || address.Fragment != "" || address.Port() != "" ||
-		address.String() != to.Endpoint {
+		address.String() != to.Endpoint || strings.ToLower(address.Host) != address.Host {
 		return false
 	}
 	if _, err := ecdh.P256().NewPublicKey(key(to.P256dh)); err != nil || len(key(to.Auth)) != 16 {

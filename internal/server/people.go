@@ -75,12 +75,20 @@ func (p people) signedIn(next func(http.ResponseWriter, *http.Request, store.Ses
 
 // whole waits for the rest of a request, but not for long. A payload can grow up to six times when it is escaped.
 func whole(w http.ResponseWriter, r *http.Request) bool {
+	if r.Body == http.NoBody {
+		return true
+	}
 	control := http.NewResponseController(w)
-	control.SetReadDeadline(time.Now().Add(30 * time.Second))
+	if control.SetReadDeadline(time.Now().Add(30*time.Second)) != nil {
+		return false
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 6*maxPayload+1024))
-	control.SetReadDeadline(time.Time{})
+	if err != nil {
+		control.SetReadDeadline(time.Now()) // the server would wait for what is still missing
+		return false
+	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	return err == nil
+	return control.SetReadDeadline(time.Time{}) == nil
 }
 
 // asDevice also makes sure that the page belongs to the session. Somebody can sign in anew in another tab while a
