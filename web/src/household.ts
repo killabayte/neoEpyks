@@ -36,6 +36,8 @@ export interface Ring {
   caller: string;
   /** It rings for this person. */
   rings: boolean;
+  /** For how many milliseconds more, when the server wrote this. */
+  left?: number;
   /** Somebody answered. */
   answered: boolean;
   /** Which stay of a window in the call this is. Whoever takes the call from that window or ends it there names it. */
@@ -59,8 +61,12 @@ export interface Home {
   call: Ring | null;
   /** The last answered call of this browser that is over, and the window that held it. interrupted: nobody hung up. */
   lastCall: { id: string; page: string; interrupted: boolean } | null;
+  /** With this key the server signs what it sends to a closed page. */
+  pushKey: string;
   /** When this window asked. What happened later is not in here. */
   asked: number;
+  /** The person has just pressed Answer in the notification of the call that rings here. */
+  pressed: boolean;
 }
 
 export interface Invitation {
@@ -83,8 +89,8 @@ export async function visit(): Promise<Visit> {
   try {
     const response = await fetch("/api/home", { signal: AbortSignal.timeout(patience) });
     if (response.ok) {
-      const home: Omit<Home, "asked"> = await response.json();
-      return { ...home, people: home.people.map((contact) => called(contact, home.me)), asked };
+      const home: Omit<Home, "asked" | "pressed"> = await response.json();
+      return { ...home, people: home.people.map((contact) => called(contact, home.me)), asked, pressed: false };
     }
     if (response.status === 401) return "outside";
     if (response.status === 410) return "signed-out";

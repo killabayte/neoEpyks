@@ -5,8 +5,9 @@ import { ask } from "./messages";
 /** "network": the call broke. "media": it never connected. "server": neod does not answer. */
 export type Problem = "microphone" | "network" | "media" | "server" | "elsewhere";
 
-/** The server stops the ringing after 30 seconds. A window that does not hear of it has lost the connection. */
-const longestRing = 35_000;
+/** The server stops the ringing after 30 seconds. A window that does not hear of it soon after has lost the connection. */
+const longestRing = 30_000;
+const grace = 5000;
 
 interface Held {
   /** The other account, or the group. */
@@ -107,13 +108,32 @@ export class Phone {
 
   async answer(ring: Ring): Promise<void> {
     if (this.busy()) return;
-    const held = this.hold(ring.contact, ring.id);
-    this.inform(held, ring);
     // At once: the browser's question about the microphone can outlast the ringing.
+    return this.claim(this.hold(ring.contact, ring.id), ring, (held) => this.fail(held, "server"));
+  }
+
+  /**
+   * After a press on the notification of a call. Here the microphone comes first, and it keeps ringing until that is ready. If
+   * the browser would ask, or it does not work, the person still has the green button, and their other devices the call.
+   */
+  async pickUp(ring: Ring): Promise<void> {
+    if (this.busy() || !await microphoneAllowed()) return;
+    const held = this.attempt(ring.contact, ring.id);
+    const ready = await held.microphone;
+    // Meanwhile it can have stopped, or the person has pressed a button here or is gone.
+    const rings = this.seen?.id === ring.id && this.seen.rings && !this.over.has(ring.id);
+    if (!ready || !rings || this.busy() || document.hidden) return held.call.leave();
+    this.begin(held);
+    // Without an answer the next home says whether this window has the call. If not, it still rings everywhere.
+    return this.claim(held, ring, (held) => this.confirm(held));
+  }
+
+  private async claim(held: Held, ring: Ring, unreachable: (held: Held) => void): Promise<void> {
+    this.inform(held, ring);
     const answer = await ask(this.device, `/api/calls/${ring.id}/answer`, { page, attempt: held.attempt });
     if (this.held !== held) return;
     if (answer === "refused") return this.drop(); // too late, or another device was faster
-    if (typeof answer === "string") return this.fail(held, "server");
+    if (typeof answer === "string") return unreachable(held);
     held.answered = true;
     this.confirm(held);
     return this.join(held);
@@ -139,7 +159,7 @@ export class Phone {
         timer: window.setTimeout(() => {
           this.expired = rings;
           this.changed();
-        }, longestRing),
+        }, (call!.left ?? 0) + grace),
       };
     }
     this.beside = call && call.page !== page ? call.id : undefined;
@@ -248,6 +268,18 @@ export class Phone {
   private busy = () => this.held !== undefined;
 
   private hold(contact: string, id?: string, from?: string): Held {
+    return this.begin(this.attempt(contact, id, from));
+  }
+
+  /** From now on this window is busy with it. */
+  private begin(held: Held): Held {
+    this.held = held;
+    this.problem = undefined;
+    this.changed();
+    return held;
+  }
+
+  private attempt(contact: string, id?: string, from?: string): Held {
     const call = new Call(this.changed, (elsewhere) => {
       if (elsewhere) void this.displaced(held);
       else this.fail(held, "network");
@@ -266,9 +298,6 @@ export class Phone {
       giveBack: (from) => void this.insist(`/api/calls/${held.id}/show`, { page, from, attempt: held.attempt }, () => this.held === held),
     });
     const held: Held = { contact, attempt: ++this.attempts, beside: this.beside, id, from, joins: false, since: performance.now(), known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
-    this.held = held;
-    this.problem = undefined;
-    this.changed();
     return held;
   }
 
@@ -343,7 +372,7 @@ export class Phone {
 
   private wait(held: Held): void {
     held.call.ring();
-    held.deadline = window.setTimeout(() => this.fail(held, "server"), longestRing);
+    held.deadline = window.setTimeout(() => this.fail(held, "server"), longestRing + grace);
   }
 
   /** Whoever cannot be in the call leaves it, so nobody waits for nothing. */
@@ -365,3 +394,7 @@ export class Phone {
     this.changed();
   }
 }
+
+/** Whether the browser opens the microphone without a question. Not every one tells. */
+const microphoneAllowed = () =>
+  navigator.permissions.query({ name: "microphone" }).then(({ state }) => state === "granted", () => false);

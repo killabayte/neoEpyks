@@ -321,7 +321,22 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
   border-bottom: 1px solid #bcdbe6;
 }
 
-.contacts > .hint { margin: 1rem 18px 0; }
+/* Whether calls reach a closed page */
+.call-alerts { margin: 1rem 18px .35rem; color: #48606d; }
+.call-alerts p + p { margin-top: .55rem; }
+.call-alerts button {
+  width: 100%;
+  margin-top: .7rem;
+  padding: .65em .7em;
+  background: #006f99;
+  text-wrap: balance;
+}
+.call-alerts .quiet { border: 1px solid #007fae; background: transparent; color: #00658a; }
+@media (hover: hover) {
+  .call-alerts button:hover { background: #005e80; }
+  .call-alerts .quiet:hover { background: #ddf5fd; }
+}
+.call-alerts button:disabled { background: #dceff5; color: #48606d; cursor: default; }
 
 /* The call that runs in a group: who is in it, and the way in. */
 .thread > .ongoing { flex: none; justify-content: space-between; min-height: 60px; padding-inline: 18px; }
@@ -775,6 +790,19 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .gallery .film { width: min(96cqw, (100cqh - 26px) * var(--ratio)); }
 }
 [aria-current="true"] .film { outline: 3px solid #00aff0; outline-offset: 2px; }
+/* Nobody has touched the page yet, so the browser plays nothing. */
+.unsilence {
+  grid-area: alert;
+  flex: none;
+  align-self: center;
+  justify-self: center;
+  min-height: 56px;
+  margin: .5rem 1rem;
+  background: white;
+  color: #005e80;
+  font-size: 1.15rem;
+  font-weight: 600;
+}
 .camera-error { grid-area: alert; padding: 3px 4px; font-size: .9rem; line-height: 1.3; white-space: nowrap; }
 
 /* Shared screen. The frame owns the entire middle row, even when enlarged. */

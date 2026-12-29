@@ -49,6 +49,8 @@ export type CallView =
       people: Person[];
       muted: boolean;
       reconnecting: boolean;
+      /** The browser does not play the others before somebody presses something on the page. */
+      silent: boolean;
       since: number;
       screen: SharedScreen | undefined;
       myScreen: MyScreen;
@@ -348,6 +350,11 @@ export class Call {
       if (source !== Track.Source.Camera || !track || track.mediaStreamTrack === this.#camera?.track) return;
       room.localParticipant.unpublishTrack(track).catch(() => {});
     });
+    // Whoever came through a notification has not touched the page yet. The first press anywhere gives them the sound.
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+      if (!room.canPlaybackAudio) addEventListener("click", () => void room.startAudio().catch(() => {}), { once: true });
+      update();
+    });
     // It does not say if it could not do that. Nobody shall believe that the others see them.
     room.on(RoomEvent.Reconnected, () => {
       const camera = this.#camera;
@@ -426,6 +433,7 @@ export class Call {
       muted: this.#microphone!.isMuted,
       // LiveKit says it of the other person long before it gives them up.
       reconnecting: room.state !== ConnectionState.Connected || !this.#isSent(this.#microphone!.mediaStreamTrack) || !group && others.some(lost),
+      silent: !room.canPlaybackAudio,
       since: this.#since,
       // When LiveKit loses somebody, the picture stands still for a while before the track is gone.
       screen: screen && lost(screen.person) ? undefined : screen,
