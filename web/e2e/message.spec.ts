@@ -227,7 +227,9 @@ test("an answer that comes late does not move an old message to the end", async 
 
 test("a long history opens at its end and goes back page by page", async ({ browser }) => {
   const [one, two] = await couple(browser, "Rita", "Gleb");
+  const sent = one.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/events"));
   await write(one, "Message 1");
+  await sent; // the page shows it earlier, but only now there is a conversation
   await expect(messages(one)).toHaveCount(2);
   await chatter(one, 2, 230);
   await look(one);

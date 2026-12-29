@@ -1,11 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { aliceAndBob, allowCamera, button, call, cameras, contact, everybodyLeaves, face, heard, moves, pair, three, voices } from "./people";
+import { aliceAndBob, allowCamera, button, call, cameras, contact, everybodyLeaves, face, heard, moves, pair, sent, three, voices } from "./people";
 
 test.afterEach(everybodyLeaves);
 
 const film = (page: Page) => page.locator(".film");
 
 test("two people see each other, and a camera that is off is off", async ({ browser }) => {
+  test.slow();
   const [alice, bob] = await aliceAndBob(browser);
   await allowCamera(alice, bob);
   await call(alice, bob);
@@ -17,7 +18,10 @@ test("two people see each other, and a camera that is off is off", async ({ brow
   }
   await button(bob, "Turn on camera").click();
   for (const page of [alice, bob]) await expect(film(page)).toHaveCount(2);
-  for (const page of [alice, bob]) await expect.poll(() => face(page)).toBe(1280);
+  for (const page of [alice, bob]) {
+    await expect.poll(() => sent(page)).toEqual([320, 640, 1280]);
+    await expect.poll(() => face(page), { timeout: 20_000 }).toBeGreaterThanOrEqual(640);
+  }
 
   await button(alice, "Turn off camera").click();
   for (const page of [alice, bob]) await expect(film(page)).toHaveCount(1);

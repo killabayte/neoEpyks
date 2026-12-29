@@ -259,7 +259,10 @@ export const moves = async (page: Page) => {
   return after.length > 0 && after.every((frames, i) => frames > before[i]!);
 };
 
-/** The width of the picture that arrives from the only other camera. */
+/**
+ * The width of the picture that arrives from the only other camera. Which of the larger sizes it is depends on the network
+ * and on how busy this computer is.
+ */
 export const face = (page: Page): Promise<number> =>
   page.locator("li:not(.self) .film video").evaluate((video: HTMLVideoElement) => video.videoWidth);
 
