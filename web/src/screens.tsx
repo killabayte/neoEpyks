@@ -62,6 +62,8 @@ export function Screen({ call, hangUp, contact, me, thread, toggle }: {
       const gallery = !screen && (!!members || people.some((person) => person.camera));
       const waiting = !gallery && !peer && !screen;
       const alone = members ? people.every(({ me: mine, state }) => mine || state === "rings") : gallery && !peer;
+      // The strip has no place for the people. It says at least that none of them can hear what is said.
+      const unheard = people.every(({ me: mine, state }) => mine || state);
       const canShow = myScreen === "off" || myScreen === "failed";
       const mic = view.muted ? t.unmute : t.mute;
       const filming = myCamera === "on" || myCamera === "asking";
@@ -138,7 +140,9 @@ export function Screen({ call, hangUp, contact, me, thread, toggle }: {
                 <button class="round" aria-label={t.returnToCall} title={t.returnToCall} onClick={toggle}><Icon name="back" /></button>
                 <div>
                   <bdi class="clip" title={contact.name}>{contact.name}</bdi>
-                  {view.reconnecting ? <p role="status">{t.reconnecting}</p> : <Clock since={view.since} />}
+                  {view.reconnecting ? <p role="status">{t.reconnecting}</p>
+                    : unheard ? <p role="status">{members ? t.waitingOthers : t.waiting}</p>
+                    : <Clock since={view.since} />}
                 </div>
                 <Unread count={unread} />
                 <HangUp act={hangUp} />

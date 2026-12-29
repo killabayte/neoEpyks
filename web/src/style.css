@@ -961,6 +961,9 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 .talk > .thread { min-height: 0; }
 
 .call-strip, .call-strip + .presenting { display: none; }
+.talk .peer { min-height: 60px; padding: 6px 14px; }
+.talk .peer .portrait { font-size: 1.2rem; }
+.talk .peer h1 { font-size: 1.25rem; }
 
 /* An unread message in the conversation of this call. */
 .messages { position: relative; }
@@ -1000,6 +1003,7 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   }
 
   .talk.chatting > .side { visibility: hidden; }
+  .talk .peer { display: none; } /* The strip has the name of the group. */
 
   .call-strip {
     display: flex;

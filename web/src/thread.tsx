@@ -16,7 +16,7 @@ export function Thread({ home, person, outbox, refresh, missed, call, head }: {
   missed: { current: boolean };
   /** Calls, or comes into the call that runs. */
   call: (running?: string) => void;
-  /** Stands above the conversation instead of its own head. */
+  /** Stands above the conversation in a call. A group still says who reads along. */
   head?: ComponentChildren;
 }) {
   const { room } = person;
@@ -99,28 +99,27 @@ export function Thread({ home, person, outbox, refresh, missed, call, head }: {
 
   return (
     <section class="thread">
-      {head ?? (
-        <>
-          <header class="peer">
-            <button class="round back" aria-label={t.back} title={t.back} onClick={() => history.back()}><Icon name="back" /></button>
-            <Portrait person={person} />
-            {person.members ? (
-              <details class="group">
-                <summary>
-                  <h1 class="clip"><bdi>{person.name}</bdi></h1>
-                  <span class="clip">{names}</span>
-                </summary>
-              </details>
-            ) : <h1><bdi>{person.name}</bdi></h1>}
-            {!home.call && !running && <Answer label={t.call} act={() => call()} />}
-          </header>
-          {running && (
-            <div class="ongoing actions">
-              <p role="status">{t.talking(running.people.map((id) => person.members.find((one) => one.id === id)?.name).join(", "))}</p>
-              {!home.call && !running.people.includes(me.id) && <Answer label={t.joinCall} act={() => call(running.id)} />}
-            </div>
-          )}
-        </>
+      {head}
+      {(!head || person.members) && (
+        <header class="peer">
+          {!head && <button class="round back" aria-label={t.back} title={t.back} onClick={() => history.back()}><Icon name="back" /></button>}
+          <Portrait person={person} />
+          {person.members ? (
+            <details class="group">
+              <summary>
+                <h1 class="clip"><bdi>{person.name}</bdi></h1>
+                <span class="clip">{names}</span>
+              </summary>
+            </details>
+          ) : <h1><bdi>{person.name}</bdi></h1>}
+          {!head && !home.call && !running && <Answer label={t.call} act={() => call()} />}
+        </header>
+      )}
+      {!head && running && (
+        <div class="ongoing actions">
+          <p role="status">{t.talking(running.people.map((id) => person.members.find((one) => one.id === id)?.name).join(", "))}</p>
+          {!home.call && !running.people.includes(me.id) && <Answer label={t.joinCall} act={() => call(running.id)} />}
+        </div>
       )}
       <div class="history" tabIndex={0} role="region" aria-label={t.history} ref={list} onScroll={see}>
         <ol role="list">

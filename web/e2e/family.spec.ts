@@ -292,6 +292,13 @@ test("one person waits for the others while it still rings", async ({ browser })
   await button(papa, "Hang up").click();
   const waiting = mama.getByRole("status").getByText("Waiting for the others…");
   await expect(waiting).toBeVisible();
+  // On a phone also above the conversation.
+  const { width, height } = mama.viewportSize()!;
+  await mama.setViewportSize({ width: 390, height: 844 });
+  await button(mama, "Messages").click();
+  await expect(waiting).toBeInViewport();
+  await button(mama, "Return to the call").click();
+  await mama.setViewportSize({ width, height });
   await expect(people(mama).filter({ hasText: Brother })).toContainText("Ringing…");
   await button(brother, "Answer").click();
   await expect(there(mama)).toHaveCount(2);

@@ -1,5 +1,5 @@
 import { devices, expect, test, type Page } from "@playwright/test";
-import { button, call, contact, everybodyLeaves, field, heard, messages, pair, three, write } from "./people";
+import { button, call, contact, everybodyLeaves, field, heard, messages, openDocument, pair, screen, show, three, write } from "./people";
 
 test.afterEach(everybodyLeaves);
 
@@ -92,7 +92,10 @@ test("the end of the call leaves the person in the conversation", async ({ brows
   await expect(field(alice)).toBeVisible();
   await alice.goBack();
   await expect(field(alice)).toHaveCount(0);
-  await alice.evaluate(() => history.forward());
+  await alice.evaluate(() => new Promise((there) => {
+    addEventListener("popstate", there, { once: true });
+    history.forward();
+  }).then(() => {}));
   await expect.poll(() => alice.evaluate(() => history.state.chat)).toBeUndefined();
   await expect(bubble(alice)).toHaveAttribute("aria-pressed", "false");
   await expect(field(alice)).toHaveCount(0);
@@ -135,6 +138,50 @@ test("in the call of a group everybody reads what one writes", async ({ browser 
     await expect(button(page, "Join the call")).toHaveCount(0);
     await expect(button(page, "Call")).toHaveCount(0);
   }
+});
+
+test("whoever writes beside a document sees that a group reads it", async ({ browser }) => {
+  const [[papa, mama, brother], names, family] = await three(browser);
+  await button(papa, "New group").click();
+  await papa.getByLabel("Group name").fill(family);
+  for (const name of names.slice(1)) await papa.getByRole("checkbox", { name }).check();
+  await button(papa, "Create group").click();
+  await contact(brother, family).click();
+  await button(papa, "Call").click();
+  for (const page of [mama, brother]) await button(page, "Answer").click();
+  await expect(papa.locator(".gallery > li:not(.rings, .connecting)")).toHaveCount(3);
+  await openDocument(mama);
+  await show(mama);
+  await expect(screen(papa, "Mama")).toBeVisible();
+  await button(brother, "Hang up").click();
+  await expect(papa.locator(".roster > li")).toHaveCount(2);
+
+  // Two are left in the call, but the third one reads along.
+  await bubble(papa).click();
+  await expect(papa.getByRole("heading", { name: family })).toBeVisible();
+  for (const name of names) await expect(papa.locator(".peer")).toContainText(name);
+  await write(papa, "The number is KX-70915-B");
+  await expect(messages(brother).getByText("The number is KX-70915-B")).toBeVisible();
+  await papa.setViewportSize(phone.viewport);
+  await expect(papa.locator(".call-strip")).toContainText(family);
+
+  // The last one who could hear is on the way back.
+  await mama.reload();
+  await expect(papa.getByRole("status").getByText("Waiting for the others…")).toBeInViewport();
+  await button(mama, "Return to the call").click();
+  await expect(papa.locator(".call-strip time")).toBeVisible();
+});
+
+test("on a phone the strip says that nobody is there", async ({ browser }) => {
+  const [alice, bob] = await pair(browser, phone);
+  await bubble(bob).tap();
+  const waiting = bob.getByRole("status").getByText("Waiting for the other person…");
+  await expect(bob.locator(".call-strip time")).toBeVisible();
+  await alice.reload();
+  await expect(waiting).toBeInViewport();
+  await button(alice, "Return to the call").click();
+  await expect(bob.locator(".call-strip time")).toBeVisible();
+  await expect(waiting).toHaveCount(0);
 });
 
 test("full screen shows the call and its conversation", async ({ browser }) => {
