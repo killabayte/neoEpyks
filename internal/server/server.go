@@ -58,7 +58,7 @@ func (p people) signalling(next http.Handler) func(http.ResponseWriter, *http.Re
 		}
 		var place context.Context
 		if call, participant, err := p.calls.media.Read(grants[0]); err == nil {
-			place = p.calls.admits(me, call, participant)
+			place = p.admits(me, call, participant)
 		}
 		if place == nil {
 			w.WriteHeader(http.StatusForbidden)

@@ -416,6 +416,96 @@ func TestTimesInAFamilyCall(t *testing.T) {
 	}
 }
 
+// Somebody comes in, leaves again and stays out, whatever arrives late.
+func TestALateRequestToComeIn(t *testing.T) {
+	f := newFamily(t, "http://127.0.0.1:1", "a1", "b2", "c3")
+	call, _ := f.ring("a1", nil)
+	f.act("b2", call.ID, "answer")
+	f.act("c3", call.ID, "end")
+	in := func(attempt int) *callView {
+		view, code := f.ring("c3", map[string]any{"call": call.ID, "attempt": attempt})
+		if code != 200 {
+			t.Errorf("attempt %d: %d", attempt, code)
+		}
+		return view
+	}
+	if in(2) == nil {
+		t.Fatal("c3 does not come in")
+	}
+	f.ask("c3", "POST", "/api/calls/"+call.ID+"/end", map[string]any{"attempt": 2}, nil)
+	for _, attempt := range []int{1, 2} {
+		if view := in(attempt); view != nil || f.state("a1") != "a1 b2 talk" {
+			t.Errorf("attempt %d: %+v, a1 sees %q", attempt, view, f.state("a1"))
+		}
+	}
+	// Neither does an earlier press on the green button that did not name the call.
+	if view, _ := f.ring("c3", map[string]any{"attempt": 1}); view != nil {
+		t.Errorf("in after all: %+v", view)
+	}
+	if in(3) == nil || f.state("a1") != "a1 b2 c3 talk" {
+		t.Errorf("c3 does not come in again: %q", f.state("a1"))
+	}
+}
+
+// Nobody looks at the clock here but the requests themselves.
+func TestAwayForTooLong(t *testing.T) {
+	hurry(t, pace{time.Hour, time.Hour, time.Hour, 300 * time.Millisecond, time.Hour})
+	livekit := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer livekit.Close()
+	for _, first := range []string{"the grant", "the page"} {
+		t.Run(first, func(t *testing.T) {
+			f := newFamily(t, livekit.URL, "a1", "b2", "c3")
+			lines, grants := map[string]*websocket.Conn{}, map[string]string{}
+			call, _ := f.ring("a1", nil)
+			for _, name := range f.names() {
+				lines[name] = listen(f.open(name, pageOf(name)))
+				f.act(name, call.ID, "answer")
+			}
+			for _, name := range f.names() {
+				grants[name] = f.grant(name, call.ID)
+			}
+			time.Sleep(400 * time.Millisecond)
+			// They were connected all the time, so the absence begins now.
+			lines["c3"].CloseNow()
+			time.Sleep(100 * time.Millisecond)
+			f.is(map[string]string{"a1": "a1 b2 c3 talk"})
+			time.Sleep(300 * time.Millisecond)
+			if first == "the page" {
+				listen(f.open("c3", pageOf("c3")))
+			}
+			if code := f.enter("c3", grants["c3"]); code != 403 {
+				t.Errorf("the grant still opens: %d", code)
+			}
+			if code := f.enter("a1", grants["a1"]); code != 200 {
+				t.Errorf("a1 is out: %d", code)
+			}
+			f.is(map[string]string{"a1": "a1 b2 talk", "c3": ""})
+		})
+	}
+}
+
+// The same window comes in again without a word about its earlier stay. It has to get into the room anew.
+func TestANewPlaceHasItsOwnTime(t *testing.T) {
+	hurry(t, pace{time.Hour, time.Hour, time.Hour, 400 * time.Millisecond, 10 * time.Millisecond})
+	f := newFamily(t, "http://127.0.0.1:1", "a1", "b2", "c3")
+	call, _ := f.ring("a1", nil)
+	for _, name := range f.names() {
+		listen(f.open(name, pageOf(name)))
+		f.act(name, call.ID, "answer")
+	}
+	f.act("a1", call.ID, "join")
+	f.act("b2", call.ID, "join")
+	time.Sleep(250 * time.Millisecond)
+	f.ring("c3", map[string]any{"attempt": 1})
+	time.Sleep(250 * time.Millisecond) // the time of the first place is over
+	f.is(map[string]string{"a1": "a1 b2 c3 talk"})
+	f.ask("c3", "POST", "/api/calls/"+call.ID+"/join", map[string]any{"attempt": 1}, nil)
+	time.Sleep(500 * time.Millisecond)
+	f.is(map[string]string{"a1": "a1 b2 c3 talk"})
+	f.ring("c3", map[string]any{"attempt": 2}) // and now it does not get in
+	eventually(t, "c3 is out", func() bool { return f.state("a1") == "a1 b2 talk" })
+}
+
 func TestAPresenterLeavesAFamilyCall(t *testing.T) {
 	f := newFamily(t, "http://127.0.0.1:1", "a1", "b2", "c3")
 	call, _ := f.ring("a1", nil)
@@ -453,6 +543,19 @@ func TestAPresenterLeavesAFamilyCall(t *testing.T) {
 	is("c3", screen(2), "b2")
 }
 
+// enter asks for the way to LiveKit.
+func (f *family) enter(name, grant string) int {
+	f.t.Helper()
+	r, _ := http.NewRequest("GET", f.url+"/rtc/v1?access_token="+grant, nil)
+	r.Header.Set("Cookie", sessionCookie+"="+strings.Repeat(name, 32))
+	response, err := http.DefaultClient.Do(r)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	response.Body.Close()
+	return response.StatusCode
+}
+
 // Whoever is out of the call is thrown out of the LiveKit room and does not come back with an old grant.
 func TestAnOldGrantDoesNotCount(t *testing.T) {
 	var mu sync.Mutex
@@ -474,16 +577,6 @@ func TestAnOldGrantDoesNotCount(t *testing.T) {
 	call, _ := f.ring("a1", nil)
 	f.act("b2", call.ID, "answer")
 	f.act("c3", call.ID, "answer")
-	enter := func(name, grant string) int {
-		r, _ := http.NewRequest("GET", f.url+"/rtc/v1?access_token="+grant, nil)
-		r.Header.Set("Cookie", sessionCookie+"="+strings.Repeat(name, 32))
-		response, err := http.DefaultClient.Do(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		response.Body.Close()
-		return response.StatusCode
-	}
 	participant := func(name string) string {
 		for _, person := range f.current("a1").People {
 			if person.ID == f.who[name].ID {
@@ -503,17 +596,17 @@ func TestAnOldGrantDoesNotCount(t *testing.T) {
 
 	f.join("d5", f.who["b2"].ID)
 	first, before := f.grant("b2", call.ID), participant("b2")
-	if enter("d5", first) != 403 {
+	if f.enter("d5", first) != 403 {
 		t.Error("a grant opens on another device of its person")
 	}
-	if again := f.grant("b2", call.ID); enter("b2", first) != 200 || enter("b2", again) != 200 || participant("b2") != before {
+	if again := f.grant("b2", call.ID); f.enter("b2", first) != 200 || f.enter("b2", again) != 200 || participant("b2") != before {
 		t.Error("asking twice makes another participant")
 	}
-	if enter("c3", first) != 403 {
+	if f.enter("c3", first) != 403 {
 		t.Error("somebody else's grant opens")
 	}
 	f.act("b2", call.ID, "end")
-	if enter("b2", first) != 403 {
+	if f.enter("b2", first) != 403 {
 		t.Error("a grant opens after its person hung up")
 	}
 	gone(before)
@@ -522,12 +615,12 @@ func TestAnOldGrantDoesNotCount(t *testing.T) {
 	var in struct{ Grant string }
 	f.ask("b2", "POST", "/api/calls/"+call.ID+"/join", map[string]any{"attempt": 1}, &in)
 	after := participant("b2")
-	if after == before || after == "" || enter("b2", in.Grant) != 200 || enter("b2", first) != 403 {
+	if after == before || after == "" || f.enter("b2", in.Grant) != 200 || f.enter("b2", first) != 403 {
 		t.Errorf("back as %q after %q", after, before)
 	}
 	// Another window takes the place, and the one before is out.
 	f.ask("b2", "POST", "/api/calls/"+call.ID+"/join", map[string]any{"page": pageOf("ff"), "from": f.place("b2")}, nil)
-	if enter("b2", in.Grant) != 403 {
+	if f.enter("b2", in.Grant) != 403 {
 		t.Error("the grant of the window before still opens")
 	}
 	gone(after)
@@ -547,7 +640,7 @@ func TestAConnectionEndsWithThePlace(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/twirp/") {
 			mu.Lock()
 			defer mu.Unlock()
-			if asked = append(asked, r.URL.Path); len(asked)%2 == 0 {
+			if asked = append(asked, r.URL.Path); len(asked) == 2 || len(asked) > 3 {
 				w.WriteHeader(http.StatusInternalServerError)
 			}
 			return
@@ -570,6 +663,8 @@ func TestAConnectionEndsWithThePlace(t *testing.T) {
 	defer livekit.CloseClientConnections()
 	f := newFamily(t, livekit.URL, "a1", "b2", "c3")
 	call, _ := f.ring("a1", nil)
+	f.act("a1", call.ID, "end") // LiveKit never heard of anybody here
+	call, _ = f.ring("a1", nil)
 	f.act("b2", call.ID, "answer")
 	f.act("c3", call.ID, "answer")
 	grant := f.grant("b2", call.ID)
@@ -597,11 +692,20 @@ func TestAConnectionEndsWithThePlace(t *testing.T) {
 		}
 	}
 	// LiveKit has to say after that that nobody is left, so an error is not the last word.
-	eventually(t, "it is asked again after an error", func() bool {
+	times := func() int {
 		mu.Lock()
 		defer mu.Unlock()
-		return len(asked) == 3
-	})
+		return len(asked)
+	}
+	eventually(t, "it is asked again after an error", func() bool { return times() == 3 })
+	// After the call it does not matter any more.
+	f.grant("c3", call.ID)
+	f.act("c3", call.ID, "end")
+	eventually(t, "it is asked once more", func() bool { return times() == 5 })
+	time.Sleep(2500 * time.Millisecond)
+	if times() != 5 {
+		t.Errorf("asked %d times", times())
+	}
 }
 
 func TestAnswersRaceTheEndOfAFamilyCall(t *testing.T) {

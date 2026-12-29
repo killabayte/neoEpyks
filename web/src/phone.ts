@@ -19,6 +19,8 @@ interface Held {
   id?: string;
   /** The place of the window that held the call when this one was asked to take it over. */
   from?: string;
+  /** The call runs already, and its person is not in it yet. */
+  joins: boolean;
   /** What the server said last about this call. */
   ring?: Ring;
   since: number;
@@ -50,6 +52,8 @@ export class Phone {
   private failed = false;
   private attempts = 0;
   private me = "";
+  /** The call of this person in the last home. */
+  private seen: Ring | null = null;
   /** The call that rings here now, or that another window holds. */
   private beside: string | undefined;
   /** A call that rings here, and one that did so for longer than any call does. */
@@ -76,6 +80,7 @@ export class Phone {
   async dial({ id, members }: Pick<Contact, "id" | "members">, call?: string): Promise<void> {
     if (this.busy()) return;
     const held = this.hold(id, call);
+    held.joins = call !== undefined;
     // Nobody rings who cannot be heard.
     if (!(await held.microphone)) return this.fail(held, "microphone");
     if (this.held !== held) return;
@@ -89,7 +94,8 @@ export class Phone {
     if (typeof ring === "string") return this.fail(held, ring === "refused" ? "elsewhere" : "server");
     held.id = ring.id;
     held.answered = ring.answered;
-    this.inform(held, ring);
+    // A home can be faster than this answer. If it knows of this place, it knows more.
+    this.inform(held, this.seen?.place === ring.place ? this.seen! : ring);
     this.confirm(held);
     if (ring.answered) return this.join(held);
     this.wait(held);
@@ -120,6 +126,7 @@ export class Phone {
   /** Compares the call in this window with what the server says now. */
   follow({ me, people, call, lastCall, asked }: Home): void {
     this.me = me.id;
+    this.seen = call;
     const rings = call?.rings ? call.id : undefined;
     if (rings !== this.ringing?.id) {
       clearTimeout(this.ringing?.timer);
@@ -143,9 +150,13 @@ export class Phone {
     }
     // The server gave this window a call, but the answer got lost, and perhaps the person hung up before.
     if (!held && call?.page === page && asked >= (this.over.get(call.id) ?? 0)) return void this.end(call, this.failed);
-    // The person still thinks about the microphone, or the request is on its way, and there is no such call any more.
-    if (held?.id && held.known === Infinity && asked >= held.since && call?.id !== held.id
-      && !people.some((contact) => contact.members && contact.call?.id === held.id)) return this.drop();
+    // The person still thinks about the microphone, or the request is on its way. Meanwhile what they pressed the button for
+    // can be gone: the call that runs, or the place in it that this window wants to take over.
+    if (held?.id && held.known === Infinity && asked >= held.since) {
+      const mine = call?.id === held.id && (call!.page === page || call!.place === held.from);
+      const runs = held.joins && !call && people.some((contact) => contact.members && contact.call?.id === held.id);
+      if (!mine && !runs) return this.drop();
+    }
     if (!held || asked < held.known) return;
     if (call?.id === held.id && call!.page === page) {
       if (!call!.answered) return;
@@ -242,7 +253,7 @@ export class Phone {
       },
       giveBack: (from) => void this.insist(`/api/calls/${held.id}/show`, { page, from, attempt: held.attempt }, () => this.held === held),
     });
-    const held: Held = { contact, attempt: ++this.attempts, beside: this.beside, id, from, since: performance.now(), known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
+    const held: Held = { contact, attempt: ++this.attempts, beside: this.beside, id, from, joins: false, since: performance.now(), known: Infinity, turn: 0, answered: false, microphone: call.prepare(), muted: false, joining: false, deadline: 0, call };
     this.held = held;
     this.problem = undefined;
     this.changed();

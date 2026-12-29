@@ -115,7 +115,9 @@ test("to join a call that ended meanwhile calls nobody", async ({ browser }) => 
     await held;
     await route.continue();
   });
+  const asks = brother.waitForRequest("**/api/calls");
   await button(brother, "Join the call").click();
+  await asks;
   await button(papa, "Hang up").click();
   await expect(messages(mama).last()).toContainText(/^Call · /);
   const answer = brother.waitForResponse("**/api/calls");
@@ -135,6 +137,51 @@ test("whoever still thinks about the microphone does not wait for a call that is
   await expect(brother.getByRole("status")).toHaveText("Connecting…");
   await button(papa, "Hang up").click();
   await expect(button(brother, "Call")).toBeVisible();
+});
+
+test("a window that wants the call from another one does not wait for a place that is gone", async ({ browser }) => {
+  const [[papa, mama, brother], , group] = await family(browser);
+  await button(papa, "Call").click();
+  for (const page of [mama, brother]) await button(page, "Answer").click();
+  await expect(there(papa)).toHaveCount(3);
+  const tab = await mama.context().newPage();
+  await tab.goto("/");
+  await contact(tab, group).click();
+  await tab.evaluate(() => void (navigator.mediaDevices.getUserMedia = () => new Promise(() => {})));
+  await button(tab, "Return to the call").click();
+  await expect(tab.getByRole("status")).toHaveText("Connecting…");
+  await mama.bringToFront();
+  await button(mama, "Hang up").click(); // the others go on
+  await expect(button(tab, "Join the call")).toBeVisible();
+  await expect(there(papa)).toHaveCount(2);
+});
+
+test("an old answer of the server does not bring back who has left", async ({ browser }) => {
+  const [[papa, mama, brother], [Papa, Mama, Brother]] = await family(browser);
+  await button(papa, "Call").click();
+  await button(mama, "Answer").click();
+  await button(brother, "Decline").click();
+  await expect(there(papa)).toHaveCount(2);
+  let release = () => {};
+  const late = new Promise<void>((resolve) => (release = resolve));
+  let released = false;
+  await brother.route("**/api/calls", async (route) => {
+    const response = await route.fetch();
+    await late;
+    await route.fulfill({ response });
+  });
+  await brother.route("**/api/home", (route) => released ? new Promise(() => {}) : route.continue()); // then nothing puts it right
+  await button(brother, "Join the call").click();
+  await expect(people(papa).filter({ hasText: Brother })).toHaveCount(1); // the server let him in
+  const news = brother.waitForResponse(async (response) => response.url().endsWith("/api/home")
+    && (await response.json()).call?.people.length === 2);
+  await button(mama, "Hang up").click();
+  await news;
+  released = true;
+  release();
+  await expect(there(brother)).toHaveCount(2);
+  await expect(names(brother)).toHaveText([Papa, Brother]);
+  await expect(people(brother).filter({ hasText: Mama })).toHaveCount(0);
 });
 
 test("one person waits for the others while it still rings", async ({ browser }) => {

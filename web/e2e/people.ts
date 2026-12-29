@@ -255,7 +255,7 @@ export async function heard(page: Page): Promise<number> {
   return (await energy()) - before;
 }
 
-/** From how many others sound arrives within two seconds. */
+/** From how many others sound arrives within two seconds and is played. */
 export async function voices(page: Page): Promise<number> {
   const energies = () =>
     page.evaluate(async () => {
@@ -269,7 +269,9 @@ export async function voices(page: Page): Promise<number> {
     });
   const before = await energies();
   await page.waitForTimeout(2000);
-  return Object.entries(await energies()).filter(([id, energy]) => energy - (before[id] ?? 0) > 0.0001).length;
+  const arrives = Object.entries(await energies()).filter(([id, energy]) => energy - (before[id] ?? 0) > 0.0001).length;
+  const plays = await page.locator("audio").evaluateAll((all: HTMLAudioElement[]) => all.filter(({ muted, paused }) => !muted && !paused).length);
+  return Math.min(arrives, plays);
 }
 
 /** Tests in one worker share the browser: a forgotten document would be offered to the next test. */

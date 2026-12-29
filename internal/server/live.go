@@ -78,8 +78,12 @@ func (p people) live(w http.ResponseWriter, r *http.Request, me store.Session) {
 	}
 	defer conn.CloseNow()
 	gone := conn.CloseRead(r.Context())
+	p.tick()
 	changed, leave := p.hub.enter(page{me.ID, r.URL.Query().Get("page")})
-	defer leave()
+	defer func() {
+		p.tick()
+		leave()
+	}()
 	alive := time.NewTicker(p.pace.alive)
 	defer alive.Stop()
 	for {
