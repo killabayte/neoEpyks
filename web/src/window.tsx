@@ -179,9 +179,9 @@ function Window({ home, refresh, missed }: {
     void refresh();
   };
   useEffect(() => {
-    if (!home.pressed) return;
+    if (home.pressed === undefined) return;
     show(home.call!.contact);
-    void phone.pickUp(home.call!);
+    void phone.pickUp(home.call!, home.pressed);
   }, [home]);
 
   // The call whose conversation stands beside it. Back closes that, so it has an entry of its own in the history.

@@ -117,28 +117,50 @@ export class Phone {
 
   /**
    * After a press on the notification of a call. Here the microphone comes first, and it keeps ringing until that is ready. If
-   * the browser would ask, or it does not work, the person still has the green button, and their other devices the call.
+   * the browser would ask, or it does not work, the person still has the green button, and their other devices the call. The
+   * press counts until a moment of Date.now().
    */
-  async pickUp(ring: Ring): Promise<void> {
+  async pickUp(ring: Ring, until: number): Promise<void> {
+    this.forgo();
     const pick: { call?: Call } = this.pick = {};
-    // Meanwhile it can stop, and the person can press a button here or go away.
-    const rings = () => this.pick === pick && !this.busy() && !document.hidden && this.seen?.id === ring.id && this.seen.rings
-      && !this.over.has(ring.id) && this.expired !== ring.id;
-    if (!await microphoneAllowed() || !rings()) return;
+    document.addEventListener("visibilitychange", this.away);
+    // Meanwhile it can stop, and the person can press a button here.
+    const rings = () => !this.busy() && !document.hidden && Date.now() < until && this.seen?.id === ring.id && this.seen.rings
+      && !this.over.has(ring.id);
+    const allowed = await microphoneAllowed();
+    if (this.pick !== pick) return;
+    if (!allowed || !rings()) return this.forgo();
     const held = this.attempt(ring.contact, ring.id);
     pick.call = held.call;
-    if (!await held.microphone || !rings()) return held.call.leave();
+    const ready = await held.microphone;
+    if (this.pick !== pick) return;
+    if (!ready || !rings()) return this.forgo();
+    pick.call = undefined; // from now on it is a call like others
+    this.forgo();
     this.begin(held);
     // Without an answer the next home says whether this window has the call. If not, it still rings everywhere. But without a
-    // home nobody knows, and the microphone does not stay open for that.
+    // home nobody knows, and the microphone does not stay open for that: 15 seconds for the answer, and as many for a home.
+    // What the last one said counts no more then.
     return this.claim(held, ring, (held) => {
       held.deadline = window.setTimeout(() => {
         this.failed = true;
+        this.over.set(ring.id, performance.now());
         this.explain(held, "server");
       }, patience);
       this.confirm(held);
     });
   }
+
+  private forgo(): void {
+    document.removeEventListener("visibilitychange", this.away);
+    this.pick?.call?.leave();
+    this.pick = undefined;
+  }
+
+  /** Whoever goes away takes the press back, also if they return at once. */
+  private away = () => {
+    if (document.hidden) this.forgo();
+  };
 
   private async claim(held: Held, ring: Ring, unreachable: (held: Held) => void): Promise<void> {
     this.inform(held, ring);
@@ -265,8 +287,7 @@ export class Phone {
   }
 
   stop(): void {
-    this.pick?.call?.leave();
-    this.pick = undefined;
+    this.forgo();
     clearTimeout(this.held?.deadline);
     this.held?.call.leave();
     this.held = undefined;

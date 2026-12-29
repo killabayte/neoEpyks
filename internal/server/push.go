@@ -85,13 +85,15 @@ func (p people) ringing(w http.ResponseWriter, r *http.Request, me store.Session
 	answer(w, call, err)
 }
 
-// subscribe keeps where this browser wants to hear of calls. A page repeats it at every start. With 201 it learns that the server
-// did not have that address, or not any more: a push service gives one up, and the browser may not notice.
+// subscribe keeps where this browser wants to hear of calls. A page repeats it at every start, and says that it has kept the
+// address. If the server does not have it any more, the page needs a new one: the push service can have given it up, and the
+// browser may not notice.
 func (p people) subscribe(w http.ResponseWriter, r *http.Request, me store.Session) {
 	var body struct {
 		Endpoint string
 		Keys     struct{ P256dh, Auth string }
 		Language string
+		Kept     bool
 	}
 	if !read(w, r, &body) {
 		return
@@ -105,13 +107,9 @@ func (p people) subscribe(w http.ResponseWriter, r *http.Request, me store.Sessi
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		return
 	}
-	known, err := p.store.Subscribe(to)
+	err := p.store.Subscribe(to, body.Kept)
 	if errors.Is(err, store.ErrNoDevice) {
 		w.WriteHeader(http.StatusGone)
-		return
-	}
-	if err == nil && !known {
-		w.WriteHeader(http.StatusCreated)
 		return
 	}
 	answer(w, struct{}{}, err)

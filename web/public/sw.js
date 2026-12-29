@@ -61,7 +61,7 @@ async function ring({ call, device, language }) {
   const now = await fetch(`/api/calls/${call}/ring`, { headers: { device }, signal: AbortSignal.timeout(10_000) })
     .then((answer) => (answer.ok ? answer.json() : undefined)).catch(() => {});
   const t = texts[language];
-  const shown = await registration.getNotifications();
+  const shown = await registration.getNotifications().catch(() => []);
   if (!now) {
     // It is over, or nobody knows. The word that says why can have come before this one.
     if (!shown.some(({ tag }) => tag === tagOf(call))) await show("neoEpyks", { call, device }, language, { body: t.look, silent: true });
@@ -86,13 +86,15 @@ const tagOf = (call) => `call-${call}`;
 
 /**
  * Only the person who turned the notifications on learns something about a call. A page can take that back at any moment, and then
- * removes what is shown, so the two take turns. until: as long as it rings, and only then a press answers.
+ * removes what is shown, so the two take turns. until: as long as it rings. Only a notification that has it answers.
  */
-const show = (title, data, lang, options) => navigator.locks.request("notifications", async () => {
-  const mine = await (await caches.match("/choice"))?.text() === data.device;
-  if (data.until && over.has(data.call)) return; // what became of it comes next, or the person knows
-  await registration.showNotification(mine ? title : "neoEpyks", {
-    tag: tagOf(data.call), icon: "/icon-192.png", lang, data, ...(mine ? options : { body: texts[lang].look, silent: true }),
+const show = (title, { call, device, until }, lang, options) => navigator.locks.request("notifications", async () => {
+  const chosen = await caches.match("/choice").then((choice) => choice?.text()).catch(() => {});
+  if (until && over.has(call)) return; // what became of it comes next, or the person knows
+  const all = chosen === device && !(until <= Date.now());
+  await registration.showNotification(all ? title : "neoEpyks", {
+    tag: tagOf(call), icon: "/icon-192.png", lang,
+    ...(all ? { data: { call, device, until }, ...options } : { data: { call, device }, body: texts[lang].look, silent: true }),
   });
 });
 
@@ -127,7 +129,7 @@ self.addEventListener("notificationclick", (event) => {
     event.waitUntil(decline(notification.data));
   } else {
     // If no page comes, the person can press again.
-    event.waitUntil(open(notification.data).then(() => notification.close()));
+    event.waitUntil(open(notification.data).then((came) => came && notification.close()));
   }
 });
 
@@ -135,13 +137,17 @@ self.addEventListener("notificationclick", (event) => {
 async function open({ call, device, until }) {
   let last;
   for (const page of await pages()) {
-    // One that is out of sight can be asleep, and focus() wakes it. The browser allows only one try, so it is no use to ask later.
+    // One that is out of sight can be asleep, and only focus() wakes it.
     if (visible(page) && !await ask(page, { kind: "here" }, 500)) continue;
     last = page;
     break;
   }
-  const page = await (last ? last.focus().catch(() => clients.openWindow("/")) : clients.openWindow("/"));
-  if (Date.now() < until) page?.postMessage({ kind: "answer", call, device, until });
+  // For one press the browser does only one of these.
+  const page = await (last ? last.focus() : clients.openWindow("/"));
+  // To wake up or to load takes a while. The notification stays until then.
+  if (!page || !await ask(page, { kind: "here" }, 30_000)) return false;
+  if (Date.now() < until) page.postMessage({ kind: "answer", call, device, until });
+  return true;
 }
 
 /** For the server this is a window of its own, which cannot end a call that another window has. */

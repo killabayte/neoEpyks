@@ -65,8 +65,8 @@ export interface Home {
   pushKey: string;
   /** When this window asked. What happened later is not in here. */
   asked: number;
-  /** The person has just pressed Answer in the notification of the call that rings here. */
-  pressed: boolean;
+  /** The person has just pressed Answer in the notification of the call that rings here. It counts until this moment, as Date.now(). */
+  pressed?: number;
 }
 
 export interface Invitation {
@@ -83,14 +83,24 @@ export const page = random(16);
 
 export type Visit = Home | "outside" | "signed-out" | "unreachable";
 
+/**
+ * Every home renews the cookie. One that is late must not bring back who was signed in before, so nobody signs in while a home of
+ * another tab is on its way.
+ */
+const inTurn = <T>(mode: LockMode, act: () => Promise<T>): Promise<T> =>
+  "locks" in navigator ? navigator.locks.request("session", { mode }, act) : act();
+
 /** What this browser may see. "outside": nobody was ever signed in here. "signed-out": that ended. */
 export async function visit(): Promise<Visit> {
-  const asked = performance.now();
+  let asked = 0;
   try {
-    const response = await fetch("/api/home", { signal: AbortSignal.timeout(patience) });
+    const response = await inTurn("shared", () => {
+      asked = performance.now();
+      return fetch("/api/home", { signal: AbortSignal.timeout(patience) });
+    });
     if (response.ok) {
-      const home: Omit<Home, "asked" | "pressed"> = await response.json();
-      return { ...home, people: home.people.map((contact) => called(contact, home.me)), asked, pressed: false };
+      const home: Omit<Home, "asked"> = await response.json();
+      return { ...home, people: home.people.map((contact) => called(contact, home.me)), asked };
     }
     if (response.status === 401) return "outside";
     if (response.status === 410) return "signed-out";
@@ -110,7 +120,7 @@ const session = random(32);
 export async function accept(invitation: Invitation, name: string): Promise<"in" | "refused" | "name" | "unreachable"> {
   try {
     const body = JSON.stringify({ invite: invitation.token, session, name });
-    const { ok, status } = await fetch("/api/join", { method: "POST", body });
+    const { ok, status } = await inTurn("exclusive", () => fetch("/api/join", { method: "POST", body, signal: AbortSignal.timeout(patience) }));
     if (ok) return "in";
     if (status === 410) return "refused";
     if (status === 422) return "name";
