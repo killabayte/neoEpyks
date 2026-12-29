@@ -168,6 +168,26 @@ test("whoever is not heard after a failure of LiveKit learns of it", async ({ br
     await expect(reconnecting(alice)).toBeVisible();
     stopMedia = await home.startMedia();
   };
+  /**
+   * LiveKit is back, and the browser has not opened her microphone anew yet. It does when the result is called.
+   * She is muted, because LiveKit itself opens only a microphone that is on, and that would come first.
+   */
+  const holds = async () => {
+    await button(alice, "Mute").click();
+    await alice.evaluate(() => {
+      const { getUserMedia } = navigator.mediaDevices;
+      const gate = new Promise((resolve) => ((window as any).open = resolve));
+      (window as any).waits = false;
+      navigator.mediaDevices.getUserMedia = (options) => {
+        (window as any).waits = true;
+        return gate.then(() => getUserMedia(options));
+      };
+    });
+    await fails(1);
+    await expect.poll(() => alice.evaluate(() => (window as any).waits), { timeout: 25_000 }).toBe(true);
+    await expect(reconnecting(alice)).toBeVisible();
+    return () => alice.evaluate(() => (window as any).open());
+  };
   try {
     alice = await enter(browser, home.invite(), "Alice");
     const bob = await enter(browser, home.invite(), "Bob");
@@ -197,20 +217,11 @@ test("whoever is not heard after a failure of LiveKit learns of it", async ({ br
     await talk(bob);
 
     // She presses the button while the microphone is on its way back.
-    await button(alice, "Mute").click();
-    await alice.evaluate(() => {
-      const open = navigator.mediaDevices.getUserMedia;
-      const gate = new Promise((resolve) => ((window as any).open = resolve));
-      navigator.mediaDevices.getUserMedia = (options) => {
-        (window as any).waits = true;
-        return gate.then(() => open(options));
-      };
-    });
-    await fails(1);
-    await expect.poll(() => alice.evaluate(() => (window as any).waits), { timeout: 25_000 }).toBe(true);
+    let open = await holds();
     await button(alice, "Unmute").click();
-    await alice.evaluate(() => (window as any).open());
+    await open();
     await expect(button(alice, "Mute")).toBeVisible();
+    await expect(reconnecting(alice)).toHaveCount(0);
     await talk(bob);
     expect((await microphones(alice)).filter((state) => state === "live")).toHaveLength(1);
 
@@ -221,6 +232,14 @@ test("whoever is not heard after a failure of LiveKit learns of it", async ({ br
     await button(alice, "Call again").click();
     await button(bob, "Answer").click();
     await talk(alice, bob);
+
+    // She hangs up while the microphone is on its way back.
+    open = await holds();
+    const before = (await microphones(alice)).length;
+    await button(alice, "Hang up").click();
+    await open();
+    await expect.poll(async () => (await microphones(alice)).length).toBeGreaterThan(before);
+    await expect.poll(() => microphones(alice)).not.toContain("live");
   } finally {
     await stop();
     await stopMedia();

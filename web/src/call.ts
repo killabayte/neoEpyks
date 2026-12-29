@@ -166,9 +166,10 @@ export class Call {
   /** LiveKit publishes the microphone anew after a long interruption, but it does not say if it could not. */
   async #speakAgain(room: Room): Promise<void> {
     const microphone = this.#microphone!;
-    if (this.#since === 0 || this.#isSent(microphone.mediaStreamTrack)) return;
+    if (this.#over || this.#since === 0 || this.#isSent(microphone.mediaStreamTrack)) return;
     try {
-      await microphone.restartTrack(); // the server does not answer to a track a second time, so it has to be a new one
+      await microphone.restartTrack(); // after a failed publication the same capture track times out
+      if (this.#over) return microphone.stop();
       await room.localParticipant.publishTrack(microphone);
       this.#showLive();
     } catch {
