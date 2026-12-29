@@ -89,9 +89,9 @@ func (p people) see(w http.ResponseWriter, r *http.Request, me store.Session) {
 	answer(w, struct{}{}, err)
 }
 
-// read takes the JSON of a request. A payload can grow up to six times when it is escaped.
+// read takes the JSON of a request, which signedIn has limited.
 func read(w http.ResponseWriter, r *http.Request, body any) bool {
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*maxPayload+1024)).Decode(body) != nil {
+	if json.NewDecoder(r.Body).Decode(body) != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return false
 	}

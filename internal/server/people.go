@@ -1,12 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"regexp"
+	"time"
 
 	"github.com/killabayte/neoEpyks/internal/push"
 	"github.com/killabayte/neoEpyks/internal/store"
@@ -49,6 +52,11 @@ func (p people) join(w http.ResponseWriter, r *http.Request) {
 // signedIn lets only requests with a session through.
 func (p people) signedIn(next func(http.ResponseWriter, *http.Request, store.Session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// First everything has to be here. While somebody waits with the rest, their browser can be revoked.
+		if !whole(w, r) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		cookie, err := r.Cookie(sessionCookie)
 		if err != nil {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -63,6 +71,16 @@ func (p people) signedIn(next func(http.ResponseWriter, *http.Request, store.Ses
 			next(w, r, me)
 		}
 	}
+}
+
+// whole waits for the rest of a request, but not for long. A payload can grow up to six times when it is escaped.
+func whole(w http.ResponseWriter, r *http.Request) bool {
+	control := http.NewResponseController(w)
+	control.SetReadDeadline(time.Now().Add(30 * time.Second))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 6*maxPayload+1024))
+	control.SetReadDeadline(time.Time{})
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return err == nil
 }
 
 // asDevice also makes sure that the page belongs to the session. Somebody can sign in anew in another tab while a

@@ -28,7 +28,7 @@ func (s *Store) PushKeys(draw func() (PushKeys, error)) (keys PushKeys, err erro
 }
 
 // Subscribe keeps the one address of a device. A browser has the same one for everybody who uses it, so it belongs to whoever
-// is signed in there now.
+// is signed in there now. That the other keys are the same proves that this is the same browser.
 func (s *Store) Subscribe(p Push) error {
 	return s.write(func(tx *sql.Tx) error {
 		// Somebody may have revoked the device since the request came in.
@@ -38,12 +38,19 @@ func (s *Store) Subscribe(p Push) error {
 		} else if err != nil {
 			return err
 		}
-		if _, err := tx.Exec("DELETE FROM pushes WHERE device_id = ? OR endpoint = ?", p.Device, p.Endpoint); err != nil {
+		if _, err := tx.Exec("DELETE FROM pushes WHERE device_id = ? OR endpoint = ? AND p256dh = ? AND auth = ?",
+			p.Device, p.Endpoint, p.P256dh, p.Auth); err != nil {
 			return err
 		}
-		_, err = tx.Exec("INSERT INTO pushes (device_id, endpoint, p256dh, auth, language) VALUES (?, ?, ?, ?, ?)",
-			p.Device, p.Endpoint, p.P256dh, p.Auth, p.Language)
-		return err
+		result, err := tx.Exec(`INSERT INTO pushes (device_id, endpoint, p256dh, auth, language) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (endpoint) DO NOTHING`, p.Device, p.Endpoint, p.P256dh, p.Auth, p.Language)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(err, ErrConflict) // and the old address of the device stays
+		}
+		return nil
 	})
 }
 

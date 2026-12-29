@@ -55,6 +55,20 @@ func TestTheAddressOfAnInvitation(t *testing.T) {
 	}
 }
 
+func TestWhatPushServicesLearnAboutTheServer(t *testing.T) {
+	for address, want := range map[string]string{
+		"":                         "https://localhost",
+		"http://localhost:8080":    "https://localhost",
+		"https://":                 "https://localhost",
+		"https://call.example.org": "https://call.example.org",
+		"https://me:secret@call.example.org:8443/way?key=secret#secret": "https://call.example.org:8443",
+	} {
+		if got := contact(address); got != want {
+			t.Errorf("%q: %q, want %q", address, got, want)
+		}
+	}
+}
+
 // printed returns what a command writes to the standard output.
 func printed(t *testing.T, run func() error) (string, error) {
 	t.Helper()

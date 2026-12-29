@@ -11,75 +11,72 @@ import (
 	"github.com/killabayte/neoEpyks/internal/store"
 )
 
-// wake is a word for the browsers of one person: a call rings for them, or does not ring for them any more. The call itself
-// goes on changing before it is sent, so everything is written down here.
-type wake struct {
-	account, call string
-	what          string    // ring, or what became of it: answered, declined, missed
-	by            string    // the device that did it, and knows
-	until         time.Time // nobody needs it afterwards
+// hush says why a call does not ring for a person any more.
+type hush struct {
+	what string // answered, declined or missed
+	by   string // the device that did it, and knows
 }
 
 // takeBack is how long a push service tries to tell a browser that a call does not ring any more.
 const takeBack = 2 * time.Minute
 
-// quiet writes down that a call does not ring for a person any more. It needs the lock.
-func (cs *calls) quiet(c *call, s *side, what, by string) {
-	cs.wakes = append(cs.wakes, wake{s.account, c.id, what, by, time.Now().Add(takeBack)})
+// wake accompanies a call while it rings for one person. It tells every browser that asked for it, and later the same ones
+// that it is over, if they still want to know. Which word arrives first does not matter: a browser asks ringing() before it
+// shows a call.
+func (p people) wake(account, call string, until time.Time, over <-chan hush) {
+	told := map[string]string{}
+	p.tell(account, call, "ring", until, func(browser store.Push) bool {
+		if len(over) > 0 {
+			return false
+		}
+		told[browser.Device] = browser.Endpoint
+		return true
+	})
+	why := <-over
+	p.tell(account, call, why.what, time.Now().Add(takeBack), func(browser store.Push) bool {
+		return browser.Device != why.by && browser.Endpoint == told[browser.Device]
+	})
 }
 
-// wake tells every browser of a person that asked for it by now. A push service that is slow holds up nobody. Which word arrives
-// first does not matter: a browser asks ringing() before it shows a call.
-func (p people) wake(w wake) {
-	browsers, err := p.store.Pushes(w.account)
+// tell sends one word to the browsers of a person for which it is meant.
+func (p people) tell(account, call, what string, until time.Time, meant func(store.Push) bool) {
+	browsers, err := p.store.Pushes(account)
 	if err != nil {
 		log.Printf("push: %v", err)
 	}
 	for _, browser := range browsers {
-		if browser.Device == w.by {
+		if !meant(browser) {
 			continue
 		}
 		message, _ := json.Marshal(map[string]string{
-			"kind": w.what, "call": w.call, "device": browser.Device, "language": browser.Language})
-		go func() {
-			err := p.push.Send(browser, message, w.until)
+			"kind": what, "call": call, "device": browser.Device, "language": browser.Language})
+		p.push.Send(browser, message, until, func(err error) {
 			if errors.Is(err, push.ErrGone) {
 				err = p.store.Forget(browser)
 			}
 			if err != nil {
 				log.Printf("push: %v", err)
 			}
-		}()
+		})
 	}
 }
 
 // ringing tells a browser whose page is closed who calls, as long as it rings.
 func (p people) ringing(w http.ResponseWriter, r *http.Request, me store.Session) {
+	p.lock()
+	c, my, err := p.calls.find(r.PathValue("call"), me)
 	var call struct {
 		Caller string `json:"caller"`
 		Group  bool   `json:"group"`
 		Name   string `json:"name,omitempty"` // of the group, if it has one
 		Left   int64  `json:"left"`
 	}
-	p.lock()
-	c, my, err := p.calls.find(r.PathValue("call"), me)
 	if err == nil && my.state != rings {
 		err = errNoCall
-	}
-	room := ""
-	if err == nil {
-		call.Caller, call.Group, call.Left, room = c.caller.Name, c.group, c.left(), c.room
+	} else if err == nil {
+		call.Caller, call.Group, call.Name, call.Left = c.caller.Name, c.group, c.name, c.left()
 	}
 	p.unlock()
-	if call.Group {
-		var contacts []store.Contact
-		contacts, err = p.store.Contacts(me.ID)
-		for _, contact := range contacts {
-			if contact.Room == room {
-				call.Name = contact.Name
-			}
-		}
-	}
 	answer(w, call, err)
 }
 

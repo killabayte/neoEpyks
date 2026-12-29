@@ -2,6 +2,7 @@
 package pushtest
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -81,15 +82,19 @@ func (b Browser) Open(message []byte) ([]byte, error) {
 	return text[:end], nil
 }
 
-// Message is what arrived for a browser.
+// Text is everything that a message may say. No names, for example.
+type Text struct{ Kind, Call, Device, Language string }
+
+// Message is what arrived for a browser, and what the push service itself sees of it.
 type Message struct {
-	To, Kind, Call, Device, Language, TTL, Urgency string
-	Length                                         int
+	Text
+	To, TTL, Urgency string
+	Length           int
 }
 
-// Service stands behind all the names of the push services. An address says for whom it is: https://HOST/NAME.
+// Service stands behind all the names of the push services. An address says for whom it is: https://HOST/NAME/NUMBER.
 type Service struct {
-	// Answers says what happens for a browser instead of 201. It may take its time.
+	// Answers says what happens for a browser instead of 201, for all requests that begin after it was set. It may take its time.
 	Answers func(name string) (status int, header http.Header)
 	// Public is the key that every message has to be signed with.
 	Public string
@@ -128,15 +133,16 @@ func (s *Service) Subscribe(name string) store.Push {
 	browser := Browser{private, make([]byte, 16)}
 	rand.Read(browser.Auth)
 	s.mu.Lock()
-	s.browsers[name] = browser
+	path := fmt.Sprintf("/%s/%d", name, len(s.browsers)) // never the same one again
+	s.browsers[path] = browser
 	s.mu.Unlock()
 	encode := base64.RawURLEncoding.EncodeToString
-	return store.Push{Endpoint: "https://fcm.googleapis.com/" + name, P256dh: encode(private.PublicKey().Bytes()),
+	return store.Push{Endpoint: "https://fcm.googleapis.com" + path, P256dh: encode(private.PublicKey().Bytes()),
 		Auth: encode(browser.Auth), Language: "en"}
 }
 
 func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimPrefix(r.URL.Path, "/")
+	name := strings.Split(r.URL.Path, "/")[1]
 	if s.Answers != nil {
 		if status, header := s.Answers(name); status != 0 {
 			for key := range header {
@@ -156,9 +162,11 @@ func (s *Service) receive(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" || r.Header.Get("Content-Encoding") != "aes128gcm" || r.Header.Get("Topic") != "" {
 		s.t.Errorf("%s with %v", r.Method, r.Header)
 	}
-	text, err := s.browsers[name].Open(body)
+	text, err := s.browsers[r.URL.Path].Open(body)
 	if err == nil {
-		err = json.Unmarshal(text, &m)
+		strict := json.NewDecoder(bytes.NewReader(text))
+		strict.DisallowUnknownFields()
+		err = strict.Decode(&m.Text)
 	}
 	if err != nil {
 		s.t.Errorf("message: %v", err)

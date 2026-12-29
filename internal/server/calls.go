@@ -26,7 +26,6 @@ type calls struct {
 	left   leavers
 	mu     sync.Mutex
 	news   []news               // what changed under the lock
-	wakes  []wake               // for whom a call began or stopped to ring under it
 	rooms  map[string]*call     // the one call of a conversation
 	active map[string]*call     // the call that rings for an account, or that it is in
 	last   map[string]*lastCall // by device
@@ -49,6 +48,7 @@ type news struct {
 type call struct {
 	id, room string
 	group    bool
+	name     string        // of the group, if it has one
 	caller   store.Session // began it, and can leave it like everybody else
 	sides    []*side       // everybody in the conversation
 	until    time.Time     // it rings for nobody afterwards
@@ -70,6 +70,7 @@ const (
 type side struct {
 	account string
 	state   state
+	over    chan hush // the one word that it does not ring any more
 	device  store.Session
 	page    string
 	attempt int       // which of its attempts to be in a call this is
@@ -253,12 +254,9 @@ func (p people) lock() {
 
 // unlock ends a step. It writes the line of each call that ended in it, and tells everybody in the conversation.
 func (p people) unlock() {
-	all, wakes := p.calls.news, p.calls.wakes
-	p.calls.news, p.calls.wakes = nil, nil
+	all := p.calls.news
+	p.calls.news = nil
 	p.calls.mu.Unlock()
-	for _, w := range wakes {
-		p.wake(w)
-	}
 	for _, n := range all {
 		if n.outcome != "" {
 			p.record(n.call, n.outcome)
@@ -325,7 +323,7 @@ func (cs *calls) take(c *call, s *side, me store.Session, page string, attempt i
 	now := time.Now()
 	if s.state != in {
 		if s.state == rings {
-			cs.quiet(c, s, "answered", me.Device)
+			s.over <- hush{"answered", me.Device}
 		}
 		if c.answered.IsZero() && c.count(in) > 0 {
 			c.answered = now
@@ -410,15 +408,15 @@ func (cs *calls) insist() {
 	}
 }
 
-// release takes a person out of a call. interrupted: nobody hung up. decliner: the device on which they did not want it.
-func (cs *calls) release(c *call, s *side, interrupted bool, decliner string) {
+// release takes a person out of a call. interrupted: nobody hung up. by: the device on which this happened.
+func (cs *calls) release(c *call, s *side, interrupted bool, by string) {
 	switch {
 	case s.state == out:
 		return
-	case s.state == rings && decliner != "":
-		cs.quiet(c, s, "declined", decliner)
+	case s.state == rings && by != "" && !interrupted:
+		s.over <- hush{"declined", by}
 	case s.state == rings:
-		cs.quiet(c, s, "missed", "")
+		s.over <- hush{"missed", by}
 	}
 	if s.state == in && !c.answered.IsZero() {
 		cs.last[s.device.Device] = &lastCall{c.id, s.page, interrupted}
@@ -470,9 +468,9 @@ func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Sessi
 		return
 	}
 	var err error
-	room, group, members := body.Room, body.Room != "", []string{me.ID, body.Account}
+	room, group, name, members := body.Room, body.Room != "", "", []string{me.ID, body.Account}
 	if group {
-		members, err = p.store.Members(room, me.ID)
+		name, members, err = p.store.Members(room, me.ID)
 	} else {
 		room, err = p.store.Direct(me.ID, body.Account)
 	}
@@ -480,7 +478,7 @@ func (p people) startCall(w http.ResponseWriter, r *http.Request, me store.Sessi
 		answer(w, nil, err)
 		return
 	}
-	c := &call{id: rand.Text(), room: room, group: group, caller: me, until: time.Now().Add(p.pace.ring)}
+	c := &call{id: rand.Text(), room: room, group: group, caller: me, name: name}
 	for _, account := range members {
 		c.sides = append(c.sides, &side{account: account})
 	}
@@ -516,14 +514,16 @@ func (p people) start(c *call, me store.Session, asks windows, wanted string) (*
 	if mine != nil {
 		return nil, errElsewhere
 	}
-	if runs != nil {
-		return nil, nil // it left that call again after this request
+	if runs != nil || wanted != "" {
+		return nil, nil // it left that call again after this request, or ended it with this one
 	}
+	c.until = time.Now().Add(p.pace.ring)
 	for _, s := range c.sides {
 		if s.account != me.ID && p.calls.active[s.account] == nil {
 			s.state = rings
 			p.calls.active[s.account] = c
-			p.calls.wakes = append(p.calls.wakes, wake{s.account, c.id, "ring", "", c.until})
+			s.over = make(chan hush, 1)
+			go p.wake(s.account, c.id, c.until, s.over)
 		}
 	}
 	if c.count(rings) == 0 {

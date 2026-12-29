@@ -1,6 +1,7 @@
 package server
 
 import (
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -114,11 +115,16 @@ func TestACallThatIsOverRingsNoMore(t *testing.T) {
 	}{
 		{"a1", "end", []string{"b2 missed", "b3 missed"}},
 		{"b2", "end", []string{"b3 declined"}},
+		{"b2", "fail", []string{"b3 missed"}}, // pressed the green button, but nothing came of it
 		{"b3", "answer", []string{"b2 answered"}},
 	} {
 		call, _ := h.call("a1", "b2")
 		h.arrive(call.ID, "b2 ring", "b3 ring")
-		h.act(c.who, call.ID, c.what)
+		if c.what == "fail" {
+			h.ask(c.who, "POST", "/api/calls/"+call.ID+"/end", map[string]any{"failed": true}, nil)
+		} else {
+			h.act(c.who, call.ID, c.what)
+		}
 		h.arrive(call.ID, c.want...)
 		h.silent(call.ID, "b2", "b3")
 		h.act("a1", call.ID, "end")
@@ -180,11 +186,13 @@ func TestTheCallOfAGroupRingsUntilEachOneDecides(t *testing.T) {
 func TestTheNextCallIsAnotherOne(t *testing.T) {
 	h := newPair(t)
 	first, _ := h.call("a1", "b2")
+	h.arrive(first.ID, "b2 ring", "b3 ring")
 	h.act("a1", first.ID, "end")
 	second, _ := h.call("a1", "b2")
 	if first.ID == second.ID {
 		t.Fatal("the same call")
 	}
+	h.arriveOf("b2 missed "+first.ID, "b3 missed "+first.ID, "b2 ring "+second.ID, "b3 ring "+second.ID)
 	h.silent(first.ID, "b2")
 	if _, code := h.rings("b2", second.ID); code != 200 {
 		t.Errorf("the second call: %d", code)
@@ -196,7 +204,58 @@ func TestTheNextCallIsAnotherOne(t *testing.T) {
 	if view := h.current("b2"); view == nil || view.ID != second.ID || !view.Rings {
 		t.Errorf("an old refusal left %+v", view)
 	}
-	h.pushes.Arrived(6)
+
+	// The same window gives its call up and begins another one, all in one request.
+	third, _ := h.again("a1", "b2", "", 1)
+	if third == nil || third.ID == second.ID {
+		t.Fatalf("the third call: %+v", third)
+	}
+	h.arriveOf("b2 missed "+second.ID, "b3 missed "+second.ID, "b2 ring "+third.ID, "b3 ring "+third.ID)
+
+	// Whoever names a call never begins another one.
+	if view, code := h.again("a1", "b2", third.ID, 2); view != nil || code != 200 {
+		t.Errorf("instead of the third call: %d %+v", code, view)
+	}
+	h.arrive(third.ID, "b2 missed", "b3 missed")
+}
+
+// arriveOf waits for words about several calls, in any order.
+func (h *household) arriveOf(want ...string) {
+	h.t.Helper()
+	var got []string
+	for _, m := range h.pushes.Arrived(len(want)) {
+		got = append(got, m.To+" "+m.Kind+" "+m.Call)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		h.t.Errorf("arrived: %q\nwant %q", got, want)
+	}
+}
+
+// again calls with a later attempt of the same window.
+func (h *household) again(name, other, call string, attempt int) (view *callView, code int) {
+	h.t.Helper()
+	code = h.ask(name, "POST", "/api/calls", map[string]any{"account": h.who[other].ID, "call": call, "attempt": attempt}, &view)
+	return view, code
+}
+
+// Only who heard that it rings hears that it does not any more.
+func TestWhoeverComesOrGoesWhileItRings(t *testing.T) {
+	h := newPair(t)
+	h.join("b4", h.who["b2"].ID)
+	call, _ := h.call("a1", "b2")
+	h.arrive(call.ID, "b2 ring", "b3 ring")
+	h.listens("b4")
+	h.store.Revoke(h.who["b3"].Device)
+	h.act("a1", call.ID, "end")
+	h.arrive(call.ID, "b2 missed")
+
+	call, _ = h.call("a1", "b2")
+	h.arrive(call.ID, "b2 ring", "b4 ring")
+	h.ask("b4", "DELETE", "/api/push", nil, nil)
+	h.act("a1", call.ID, "end")
+	h.arrive(call.ID, "b2 missed")
 }
 
 func TestAPushServiceHoldsUpNobody(t *testing.T) {
@@ -222,63 +281,145 @@ func TestAPushServiceHoldsUpNobody(t *testing.T) {
 
 func TestAnAddressThatIsGone(t *testing.T) {
 	h := newPair(t)
-	there := func(name string) bool {
+	there := func() string {
 		t.Helper()
-		all, err := h.store.Pushes(h.who[name].ID)
+		all, err := h.store.Pushes(h.who["b2"].ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return slices.ContainsFunc(all, func(p store.Push) bool { return p.Device == h.who[name].Device })
+		for _, p := range all {
+			if p.Device == h.who["b2"].Device {
+				return p.Endpoint
+			}
+		}
+		return ""
 	}
-	status := 500
-	asked := make(chan struct{})
+	asked, release := make(chan string, 10), make(chan struct{})
 	h.pushes.Answers = func(name string) (int, http.Header) {
-		if name != "b2" {
-			return 0, nil
+		switch name {
+		case "busy":
+			asked <- name
+			return 500, nil
+		case "old":
+			asked <- name
+			<-release
+			return 410, nil
+		case "gone":
+			return 410, nil
 		}
-		if status == 410 {
-			asked <- struct{}{}
-			<-asked
-		}
-		return status, nil
+		return 0, nil
 	}
-	call, _ := h.call("a1", "b2")
-	h.arrive(call.ID, "b3 ring")
-	h.act("b2", call.ID, "end")
-	h.arrive(call.ID, "b3 declined")
-	if !there("b2") {
-		t.Error("forgotten although the push service has a bad day")
+	wait := func(name string) {
+		t.Helper()
+		select {
+		case got := <-asked:
+			if got != name {
+				t.Fatalf("%s was asked, want %s", got, name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s was not asked", name)
+		}
+	}
+	// ring lets Peter's computer hear of a call at an address. His phone tells when all is said.
+	ring := func(address store.Push) *callView {
+		t.Helper()
+		if code := h.subscribes("b2", address); code != 200 {
+			t.Fatal(code)
+		}
+		call, _ := h.call("a1", "b2")
+		h.arrive(call.ID, "b3 ring")
+		return call
 	}
 
-	// The browser gets a new address while the old one is refused.
-	status = 410
-	call, _ = h.call("a1", "b2")
-	<-asked
+	busy := h.pushes.Subscribe("busy")
+	call := ring(busy)
+	wait("busy")
+	h.act("b2", call.ID, "end")
+	h.arrive(call.ID, "b3 declined")
+
+	call = ring(h.pushes.Subscribe("old"))
+	wait("old")
 	fresh := h.pushes.Subscribe("fresh")
 	if code := h.subscribes("b2", fresh); code != 200 {
 		t.Fatal(code)
 	}
-	asked <- struct{}{}
-	h.arrive(call.ID, "b3 ring")
-	if !there("b2") {
-		t.Error("the new address went with the old one")
+	close(release) // only now the push service says that the old one is gone
+	h.act("b2", call.ID, "end")
+	h.arrive(call.ID, "b3 declined")
+	if got := there(); got != fresh.Endpoint {
+		t.Errorf("after an answer about the old address: %q", got)
 	}
+
+	call = ring(h.pushes.Subscribe("gone"))
+	eventually(t, "forgotten", func() bool { return there() == "" })
 	h.act("b2", call.ID, "end")
 	h.arrive(call.ID, "b3 declined")
 
-	h.listens("b2")
-	call, _ = h.call("a1", "b2")
-	<-asked
-	asked <- struct{}{}
-	eventually(t, "forgotten", func() bool { return !there("b2") })
-	h.arrive(call.ID, "b3 ring")
+	// A bad day of the push service is no reason to forget.
+	call = ring(busy)
+	wait("busy")
+	h.act("b2", call.ID, "end")
+	h.arrive(call.ID, "b3 declined")
+	if got := there(); got != busy.Endpoint {
+		t.Errorf("after an error of the push service: %q", got)
+	}
 }
+
+// The rest of a request can come later than its beginning.
+func TestABrowserIsRevokedInTheMiddleOfARequest(t *testing.T) {
+	h := newPair(t)
+	rest, more := io.Pipe()
+	begun := make(chan struct{})
+	answered := make(chan int)
+	go func() {
+		r, _ := http.NewRequest("POST", h.url+"/api/calls", io.MultiReader(readerFunc(func([]byte) (int, error) {
+			close(begun)
+			return 0, io.EOF
+		}), strings.NewReader("{"), rest))
+		r.Header = http.Header{"Cookie": {sessionCookie + "=" + strings.Repeat("a1", 32)}, "Device": {h.who["a1"].Device}}
+		response, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Error(err)
+			close(answered)
+			return
+		}
+		response.Body.Close()
+		answered <- response.StatusCode
+	}()
+	<-begun
+	time.Sleep(100 * time.Millisecond) // until the server has the beginning
+	h.store.Revoke(h.who["a1"].Device)
+	more.Write([]byte(`"account":"` + h.who["b2"].ID + `","page":"` + pageOf("a1") + `"}`))
+	more.Close()
+	if code := <-answered; code != 410 {
+		t.Errorf("a revoked browser calls: %d", code)
+	}
+	if view := h.current("b2"); view != nil {
+		t.Errorf("it rings: %+v", view)
+	}
+	h.pushes.Arrived(0)
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestWhoeverIsSignedInListens(t *testing.T) {
 	h := newHousehold(t, "a1", "b2", "c4")
 	h.listens("b2", "c4")
-	// Maria signs in where Peter was. The browser keeps its address.
+	// Maria knows where Peter's browser listens, but does not sit at it.
 	all, _ := h.store.Pushes(h.who["b2"].ID)
+	other := h.pushes.Subscribe("other")
+	other.Endpoint = all[0].Endpoint
+	if code := h.subscribes("c4", other); code != 409 {
+		t.Errorf("took the address of another browser: %d", code)
+	}
+	for _, name := range []string{"b2", "c4"} {
+		if left, _ := h.store.Pushes(h.who[name].ID); len(left) != 1 {
+			t.Errorf("%s has %+v", name, left)
+		}
+	}
+	// Now she signs in there. The browser keeps its address.
 	if code := h.subscribes("c4", all[0]); code != 200 {
 		t.Fatal(code)
 	}

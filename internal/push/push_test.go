@@ -3,9 +3,10 @@ package push_test
 import (
 	"crypto/ecdh"
 	"encoding/base64"
-	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,56 +47,111 @@ func household(t *testing.T) (*pushtest.Service, *push.Sender) {
 	return service, push.New(keys, "https://example.org", service.Transport())
 }
 
+// send waits for the result.
+func send(sender *push.Sender, to store.Push, message string, needed time.Duration) error {
+	done := make(chan error)
+	sender.Send(to, []byte(message), time.Now().Add(needed), func(err error) { done <- err })
+	return <-done
+}
+
 func TestAMessageArrivesOnlyWhileSomebodyNeedsIt(t *testing.T) {
 	service, sender := household(t)
 	browser := service.Subscribe("a")
-	if err := sender.Send(browser, []byte(`{"kind":"ring"}`), time.Now().Add(20500*time.Millisecond)); err != nil {
+	if err := send(sender, browser, `{"kind":"ring"}`, 20500*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	if got := service.Arrived(1)[0]; got.Kind != "ring" || got.TTL != "20" || got.Urgency != "high" {
 		t.Errorf("%+v", got)
 	}
-	if err := sender.Send(browser, nil, time.Now().Add(900*time.Millisecond)); err == nil {
+	if err := send(sender, browser, "{}", 900*time.Millisecond); err == nil {
 		t.Error("sent although the push service could not even keep it for a second")
 	}
 	service.Arrived(0)
 }
 
 func TestWhatAPushServiceAnswers(t *testing.T) {
-	service, sender := household(t)
-	browser := service.Subscribe("a")
-	var status int
-	elsewhere := 0
-	service.Answers = func(name string) (int, http.Header) {
-		if name == "elsewhere" {
-			elsewhere++
+	for _, c := range []struct {
+		status   int
+		location string
+		want     string
+	}{
+		{404, "", push.ErrGone.Error()},
+		{410, "", push.ErrGone.Error()},
+		{307, "https://fcm.googleapis.com/elsewhere", "the push service answers 307"},
+		{307, "https://fcm.googleapis.com/%zz-secret", "the push service cannot be reached"},
+		{401, "", "the push service answers 401"},
+		{413, "", "the push service answers 413"},
+		{429, "", "the push service answers 429"},
+		{500, "", "the push service answers 500"},
+	} {
+		service, sender := household(t)
+		service.Answers = func(name string) (int, http.Header) {
+			if name == "elsewhere" {
+				t.Error("went where a push service pointed")
+			}
+			return c.status, http.Header{"Location": {c.location}}
 		}
-		return status, http.Header{"Location": {"https://fcm.googleapis.com/elsewhere"}}
-	}
-	for code, gone := range map[int]bool{404: true, 410: true, 307: false, 401: false, 413: false, 429: false, 500: false} {
-		status = code
-		err := sender.Send(browser, nil, time.Now().Add(time.Minute))
-		if err == nil || errors.Is(err, push.ErrGone) != gone {
-			t.Errorf("%d: %v", code, err)
+		if err := send(sender, service.Subscribe("a"), "{}", time.Minute); err == nil || err.Error() != c.want {
+			t.Errorf("%d %s: %v, want %s", c.status, c.location, err, c.want)
 		}
-	}
-	if elsewhere > 0 {
-		t.Error("went where a push service pointed")
 	}
 }
 
+// Errors go into the log.
 func TestAnErrorDoesNotTellTheAddressOfABrowser(t *testing.T) {
 	keys, _ := push.NewKeys()
 	sender := push.New(keys, "https://example.org", failing{})
-	err := sender.Send(pushtest.NewService(t).Subscribe("secret"), nil, time.Now().Add(time.Minute))
-	if err == nil || strings.Contains(err.Error(), "secret") {
+	if err := send(sender, pushtest.NewService(t).Subscribe("secret"), "{}", time.Minute); err == nil || strings.Contains(err.Error(), "secret") {
 		t.Errorf("%v", err)
 	}
 }
 
 type failing struct{}
 
-func (failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("no network") }
+func (failing) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("no network for %s", r.URL)
+}
+
+func TestWhatDoesNotFitIsNotKeptForLater(t *testing.T) {
+	service, sender := household(t)
+	release := make(chan struct{})
+	service.Answers = func(name string) (int, http.Header) {
+		<-release
+		return 500, nil
+	}
+	browser := service.Subscribe("a")
+	var full error
+	var started sync.WaitGroup
+	for full == nil {
+		begun := make(chan error, 1)
+		started.Add(1)
+		sender.Send(browser, []byte("{}"), time.Now().Add(time.Minute), func(err error) { begun <- err; started.Done() })
+		select {
+		case full = <-begun:
+		default:
+		}
+	}
+	if !strings.Contains(full.Error(), "too many") {
+		t.Errorf("%v", full)
+	}
+	close(release)
+	started.Wait()
+	service.Answers = nil
+	if err := send(sender, browser, "{}", time.Minute); err != nil {
+		t.Errorf("afterwards: %v", err)
+	}
+	service.Arrived(1)
+}
+
+func TestAPushServiceThatDoesNotAnswer(t *testing.T) {
+	service, sender := household(t)
+	release := make(chan struct{})
+	defer close(release)
+	service.Answers = func(string) (int, http.Header) { <-release; return 500, nil }
+	if err := send(sender, service.Subscribe("a"), "{}", 1100*time.Millisecond); err == nil || err.Error() != "the push service does not answer" {
+		t.Errorf("%v", err)
+	}
+}
 
 func TestOnlyKnownPushServices(t *testing.T) {
 	good := pushtest.NewService(t).Subscribe("a")
@@ -111,6 +167,8 @@ func TestOnlyKnownPushServices(t *testing.T) {
 		"https://user@fcm.googleapis.com/fcm/send/abc":               false,
 		"https://example.org/?https://fcm.googleapis.com/fcm/send/a": false,
 		"https://127.0.0.1/fcm":                                      false,
+		"https://fcm.googleapis.com/fcm/send/abc#":                   false,
+		"HTTPS://fcm.googleapis.com/fcm/send/abc":                    false,
 		"https://fcm.googleapis.com/fcm/send/abc#part":               false,
 		"": false,
 	} {
@@ -121,6 +179,8 @@ func TestOnlyKnownPushServices(t *testing.T) {
 		}
 	}
 	for name, spoil := range map[string]func(*store.Push){
+		"line break":        func(p *store.Push) { p.Auth = p.Auth[:4] + "\n" + p.Auth[4:] },
+		"padding":           func(p *store.Push) { p.P256dh += "=" },
 		"short secret":      func(p *store.Push) { p.Auth = p.Auth[:8] },
 		"no secret":         func(p *store.Push) { p.Auth = "" },
 		"no key":            func(p *store.Push) { p.P256dh = "" },

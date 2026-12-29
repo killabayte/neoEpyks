@@ -162,17 +162,17 @@ func (s *Store) Group(room, creator, name string, others []string) (members []st
 	return members, err
 }
 
-// Members returns the accounts of a group for somebody in it.
-func (s *Store) Members(room, account string) (members []string, err error) {
+// Members returns the name of a group and its accounts for somebody in it.
+func (s *Store) Members(room, account string) (name string, members []string, err error) {
 	var all string
-	err = s.db.QueryRow(`SELECT (SELECT group_concat(a.id, ' ' ORDER BY a.created_at, a.id) FROM members m JOIN accounts a ON a.id = m.account_id
-		WHERE m.room_id = r.id) FROM rooms r WHERE r.id = ? AND r.pair IS NULL`, room).Scan(&all)
+	err = s.db.QueryRow(`SELECT r.name, (SELECT group_concat(a.id, ' ' ORDER BY a.created_at, a.id) FROM members m JOIN accounts a ON a.id = m.account_id
+		WHERE m.room_id = r.id) FROM rooms r WHERE r.id = ? AND r.pair IS NULL`, room).Scan(&name, &all)
 	if members = strings.Fields(all); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return "", nil, err
 	} else if !slices.Contains(members, account) {
-		return nil, ErrNoRoom
+		return "", nil, ErrNoRoom
 	}
-	return members, nil
+	return name, members, nil
 }
 
 // Send appends a message to a conversation. When it returns without an error, the message is on the disk. The same

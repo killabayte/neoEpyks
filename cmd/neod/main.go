@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -87,14 +86,9 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Push services want to know whom to ask about what arrives. The local trial has no address of its own.
-	contact := os.Getenv("NEOD_URL")
-	if !strings.HasPrefix(contact, "https://") {
-		contact = "https://localhost"
-	}
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           server.New(web.Files(), household, target, keys, push.New(wakes, contact, http.DefaultTransport)),
+		Handler:           server.New(web.Files(), household, target, keys, push.New(wakes, contact(os.Getenv("NEOD_URL")), http.DefaultTransport)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -112,4 +106,13 @@ func serve(args []string) error {
 	closing, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	return srv.Shutdown(closing)
+}
+
+// contact is what the push services learn about this server, and nothing else that stands in its address. The local trial has
+// none of its own.
+func contact(address string) string {
+	if home, err := url.Parse(address); err == nil && home.Scheme == "https" && home.Hostname() != "" {
+		return "https://" + home.Host
+	}
+	return "https://localhost"
 }

@@ -35,8 +35,9 @@ func Restore(file, household string) (Summary, error) {
 			return 0, err
 		}
 		// Somebody may have used the invitations after the backup, or turned the notifications off. A browser that still wants
-		// them says so when its page is opened.
-		_, err := s.db.Exec("DELETE FROM invites WHERE device_id IS NULL; DELETE FROM pushes")
+		// them says so when its page is opened. Nothing of the addresses stays in the file, also not in the statistics.
+		_, err := s.db.Exec(`PRAGMA secure_delete = ON;
+			DELETE FROM invites WHERE device_id IS NULL; DELETE FROM pushes; ANALYZE pushes`)
 		return len(migrations), err
 	})
 }

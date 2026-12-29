@@ -192,7 +192,7 @@ func TestARestoredHousehold(t *testing.T) {
 	}
 	unused := []string{invited(t, s, ""), invited(t, s, anna.ID)}
 	keys, _ := s.PushKeys(func() (PushKeys, error) { return PushKeys{"public", "private"}, nil })
-	if err := s.Subscribe(Push{anna.Device, "https://push", "key", "secret", "en"}); err != nil {
+	if err := s.Subscribe(Push{anna.Device, "https://push-address", "push-key", "push-secret", "en"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec("ANALYZE"); err != nil { // the operator may do that
@@ -208,6 +208,13 @@ func TestARestoredHousehold(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(file); !bytes.Equal(kept, after) {
 		t.Error("restoring changed the backup")
+	}
+
+	restored, _ := os.ReadFile(elsewhere)
+	for _, secret := range []string{"push-address", "push-key", "push-secret"} {
+		if !bytes.Contains(kept, []byte(secret)) || bytes.Contains(restored, []byte(secret)) {
+			t.Errorf("%s: only the backup should have it", secret)
+		}
 	}
 
 	r := opened(t, elsewhere)
