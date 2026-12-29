@@ -147,10 +147,13 @@ function Window({ home, refresh, missed }: {
     addEventListener("popstate", moved);
     return () => removeEventListener("popstate", moved);
   }, []);
-  const choose = (id: string | null) => {
+  const show = (id: string | null) => {
     if (person || creating) history.replaceState({ person: id }, "");
     else history.pushState({ person: id }, "");
     setChosen(id);
+  };
+  const choose = (id: string | null) => {
+    show(id);
     void refresh();
   };
 
@@ -229,10 +232,7 @@ function Window({ home, refresh, missed }: {
         </ul>
       </aside>
       {creating ? (
-        <NewGroup device={home.device} people={others} created={async (id) => {
-          await refresh();
-          choose(id);
-        }} />
+        <NewGroup device={home.device} people={others} refresh={refresh} show={show} />
       ) : person ? (
         <Thread key={`${person.id} ${home.run}`} home={home} person={person} outbox={outbox} refresh={refresh} missed={missed}
           call={() => phone.dial(person.id)} />
@@ -246,10 +246,14 @@ function Window({ home, refresh, missed }: {
   );
 }
 
-function NewGroup({ device, people, created }: {
+/** The most others in a group, as the server. */
+const most = 14;
+
+function NewGroup({ device, people, refresh, show }: {
   device: string;
   people: Contact[];
-  created: (id: string) => Promise<void>;
+  refresh: () => Promise<void>;
+  show: (id: string) => void;
 }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -261,15 +265,20 @@ function NewGroup({ device, people, created }: {
   const submit = async (event: TargetedSubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
-    const group = { name: new FormData(form).get("name"), people: chosen };
+    // The server takes no control characters. The order of the contacts changes with every message.
+    const name = String(new FormData(form).get("name") ?? "").replace(/\p{Cc}/gu, " ").trim();
+    const group = { name, people: chosen.toSorted() };
     const choice = JSON.stringify(group);
     if (choice !== last.current.choice) last.current = { id: random(16), choice };
     const { id } = last.current;
     setBusy(true);
     setFailed(false);
     const answer = await ask(device, "/api/rooms", { id, ...group });
-    if (!form.isConnected) return;
-    if (typeof answer !== "string") return created(id);
+    if (typeof answer !== "string") {
+      await refresh();
+      if (form.isConnected) show(id); // nobody went back meanwhile
+      return;
+    }
     setFailed(true);
     setBusy(false);
   };
@@ -285,17 +294,18 @@ function NewGroup({ device, people, created }: {
           <label for="group">{t.groupName}</label>
           <input id="group" name="name" autocomplete="off" maxLength={40} readOnly={busy} />
         </div>
-        <p class="hint" id="two">{t.pickTwo}</p>
+        <p class="hint" id="how-many">{t.howMany(most)}</p>
         {people.map((person) => (
           <label key={person.id} class="contact">
             <Portrait person={person} />
             <bdi class="clip" title={person.name}>{person.name}</bdi>
-            <input type="checkbox" checked={chosen.includes(person.id)} disabled={busy}
+            <input type="checkbox" checked={chosen.includes(person.id)}
+              disabled={busy || chosen.length === most && !chosen.includes(person.id)}
               onChange={({ currentTarget: { checked } }) => setPicked(checked ? [...chosen, person.id] : chosen.filter((id) => id !== person.id))} />
           </label>
         ))}
         {failed && <p class="hint" role="alert"><Icon name="info" />{t.joinFailed}</p>}
-        <button disabled={busy || chosen.length < 2} aria-describedby="two">{t.createGroup}</button>
+        <button disabled={busy || chosen.length < 2} aria-describedby="how-many">{t.createGroup}</button>
       </form>
     </section>
   );

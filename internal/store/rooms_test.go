@@ -240,6 +240,21 @@ func TestAGroupIsMadeOnce(t *testing.T) {
 			t.Errorf("another %s under the same ID: %v", what, err)
 		}
 	}
+	// Two IDs written as one are not the same list.
+	const four = "00000000000000000000000000000004"
+	others := []string{peter.ID, maria.ID, oleg.ID}
+	all, err := s.Group(four, anna.ID, "", others)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if all[i] != anna.ID && all[i+1] != anna.ID {
+			rest := slices.DeleteFunc(slices.Clone(all), func(id string) bool { return id == anna.ID || id == all[i] || id == all[i+1] })
+			if _, err := s.Group(four, anna.ID, "", append(rest, all[i]+" "+all[i+1])); !errors.Is(err, ErrConflict) {
+				t.Errorf("two IDs in one: %v", err)
+			}
+		}
+	}
 	if _, err := s.Group(direct(t, s, anna, peter), anna.ID, "", []string{peter.ID, maria.ID}); !errors.Is(err, ErrConflict) {
 		t.Errorf("a pair became a group: %v", err)
 	}
@@ -294,9 +309,7 @@ func TestGroupsAmongTheContacts(t *testing.T) {
 		t.Errorf("Peter sees %+v, want %+v", got, want)
 	}
 
-	if _, err := s.db.Exec("UPDATE rooms SET created_at = created_at - 1"); err != nil {
-		t.Fatal(err)
-	}
+	time.Sleep(2 * time.Millisecond)
 	pair := direct(t, s, peter, maria)
 	for i, where := range []string{room, room, pair} {
 		if _, _, err := s.Send(where, maria, text(i, "Hello")); err != nil {
@@ -320,7 +333,15 @@ func TestGroupsAmongTheContacts(t *testing.T) {
 	if got := contacts(t, s, peter)[1].Unread; got != 0 {
 		t.Errorf("read, but %d are unread", got)
 	}
-	if got := contacts(t, s, maria)[1]; got.ID != room || got.Unread != 0 {
+	time.Sleep(2 * time.Millisecond)
+	newer := strings.Repeat("2", 32) // within the same second as the last message
+	if _, err := s.Group(newer, peter.ID, "", []string{maria.ID, anna.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := contacts(t, s, peter)[0]; got.ID != newer {
+		t.Errorf("a new group stands after %+v", got)
+	}
+	if got := contacts(t, s, maria)[2]; got.ID != room || got.Unread != 0 {
 		t.Errorf("Maria's own messages are news to her: %+v", got)
 	}
 }

@@ -61,7 +61,8 @@ CREATE TABLE events ( -- append-only
 ) STRICT;`, `
 ALTER TABLE events ADD COLUMN call TEXT; -- what became of a call, written by the server. NULL is a message
 ALTER TABLE events ADD COLUMN seconds INTEGER;`, `
-ALTER TABLE rooms ADD COLUMN name TEXT; -- of a group, which has no pair. Empty if nobody gave it one
+-- A group is a room without a pair. Its created_at counts milliseconds, like its messages.
+ALTER TABLE rooms ADD COLUMN name TEXT; -- of a group, empty if nobody gave it one
 ALTER TABLE rooms ADD COLUMN created_by TEXT REFERENCES accounts (id); -- NULL for a pair`}
 
 // Create opens the household and starts a new one if the file is missing.

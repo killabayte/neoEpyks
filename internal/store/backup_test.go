@@ -428,7 +428,7 @@ func TestBackupsOfOlderVersions(t *testing.T) {
 		} else if events, err := r.Events(room, "A", -1); err != nil || len(events) != []int{0, 0, 2, 3, 3}[version] {
 			t.Errorf("schema %d: %+v, %v", version, events, err)
 		}
-		if list, err := r.Contacts("P"); err != nil || version == 4 && (len(list) != 2 || list[0].Name != "Family" || len(list[0].Members) != 3) {
+		if list, err := r.Contacts("P"); err != nil || version == 4 && (len(list) != 2 || list[1].Name != "Family" || len(list[1].Members) != 3) {
 			t.Errorf("schema %d: Peter sees %+v, %v", version, list, err)
 		}
 		devices := []Device{}

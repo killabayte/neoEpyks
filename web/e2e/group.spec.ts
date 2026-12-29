@@ -13,7 +13,7 @@ async function three(browser: Browser): Promise<[pages: [Page, Page, Page], name
   return [pages as [Page, Page, Page], names, `Family ${tag}`];
 }
 
-const box = (page: Page, name: string) => page.getByRole("checkbox", { name });
+const box = (page: Page, name: string) => page.getByRole("checkbox", { name, exact: true });
 /** How often a group stands in the contacts. */
 const listed = (page: Page, name: string) => page.locator(".contacts").getByRole("button", { name });
 
@@ -64,6 +64,8 @@ test("a message to a group waits in the browser and goes only there", async ({ b
   await papa.route("**/api/rooms/**", (route) => route.abort());
   await write(papa, "Happy New Year!");
   await expect(messages(papa).getByText("Not sent yet")).toBeVisible();
+  // A page from before there were groups, still open in another tab, sends every "message:" that it finds to a person.
+  expect(await papa.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("message:")))).toEqual([]);
   // The next page does not know the group yet when it finds the message.
   await papa.route("**/api/home", async (route) => {
     const response = await route.fetch();
@@ -101,18 +103,77 @@ test("a group without a name is called after the others", async ({ browser }) =>
 });
 
 test("a lost answer does not make a second group", async ({ browser }) => {
-  const [[papa, mama], names, family] = await three(browser);
-  let lost = 0;
+  const [[papa, mama, brother], names, family] = await three(browser);
+  const asked: string[] = [];
   await papa.route("**/api/rooms", async (route) => {
-    if (lost++ > 0) return route.continue();
+    asked.push(route.request().postData()!);
+    if (asked.length > 1) return route.continue();
     await route.fetch();
     await route.abort();
   });
-  await begin(papa, family, names.slice(1));
+  await begin(papa, `${family}\tat home`, names.slice(1));
   await expect(papa.getByRole("alert")).toBeVisible();
+  // Meanwhile a message changes the order of the contacts, and of the boxes.
+  const [first] = (await papa.locator(".picker .contact bdi").allTextContents()).filter((name) => names.includes(name));
+  const last = first === names[1] ? brother : mama;
+  await contact(last, names[0]).click();
+  await write(last, "Hello");
+  await expect(papa.locator(".contacts .contact").first()).toContainText("Unread messages: 1");
   await button(papa, "Create group").click();
   await expect(papa.getByRole("heading", { name: family })).toBeVisible();
   await expect(listed(mama, family)).toHaveCount(1);
   await expect(listed(papa, family)).toHaveCount(1);
-  expect(lost).toBe(2);
+  expect(asked).toHaveLength(2);
+  expect(asked[1]).toBe(asked[0]);
+});
+
+test("whoever went back is not led into the new group", async ({ browser }) => {
+  const [[papa], names, family] = await three(browser);
+  let answer: (() => void) | undefined;
+  await button(papa, "New group").click();
+  await expect(box(papa, names[1])).toBeVisible();
+  await papa.route("**/api/home", async (route) => {
+    if (!answer) await new Promise<void>((resolve) => (answer = resolve));
+    await route.continue();
+  });
+  await papa.getByLabel("Group name").fill(family);
+  for (const name of names.slice(1)) await box(papa, name).check();
+  const created = papa.waitForResponse("**/api/rooms");
+  await button(papa, "Create group").click();
+  await created;
+  await expect.poll(() => answer).toBeDefined();
+  await papa.goBack();
+  const welcome = papa.getByText("You’re signed in on this browser.");
+  await expect(welcome).toBeVisible();
+  answer!();
+  await expect(listed(papa, family)).toHaveCount(1);
+  await expect(welcome).toBeVisible();
+});
+
+test("a group has at most 15 people, and one press shows them all", async ({ browser }) => {
+  const [[papa], names] = await three(browser);
+  const guests = Array.from({ length: 15 }, (_, i) => ({ id: `guest-${i}`, name: `Guest ${i}`, unread: 0 }));
+  await papa.route("**/api/home", async (route) => {
+    const response = await route.fetch();
+    const home = await response.json();
+    await route.fulfill({ response, json: { ...home, people: [...home.people.filter(({ name }: { name: string }) => names.includes(name)), ...guests] } });
+  });
+  await button(papa, "New group").click();
+  for (let i = 0; i < 14; i++) await box(papa, `Guest ${i}`).check();
+  await expect(box(papa, "Guest 14")).toBeDisabled();
+  await expect(box(papa, names[1])).toBeDisabled();
+  await box(papa, "Guest 3").uncheck();
+  await expect(box(papa, "Guest 14")).toBeEnabled();
+  await papa.unroute("**/api/home");
+
+  await papa.setViewportSize({ width: 320, height: 480 });
+  await papa.reload();
+  for (const name of names.slice(1)) await box(papa, name).check();
+  await button(papa, "Create group").click();
+  const everybody = papa.locator(".group span");
+  const cut = () => everybody.evaluate((line) => line.scrollWidth > line.clientWidth);
+  await expect(everybody).toContainText(names[0]);
+  expect(await cut()).toBe(true);
+  await everybody.click();
+  expect(await cut()).toBe(false);
 });

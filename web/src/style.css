@@ -374,8 +374,32 @@ button[aria-disabled="true"] .icon { background: #284356; border-color: transpar
 }
 .direct h1 { -webkit-line-clamp: 1; }
 .clip, .peer h1.clip { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.peer .identity { min-width: 0; }
-.peer .identity p { color: #48606d; font-size: .865rem; }
+
+/* One press on the head of a group shows everybody in it. */
+.group { min-width: 0; max-height: 40dvh; overflow: auto; }
+.group summary {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  align-content: center;
+  column-gap: .8rem;
+  min-height: 48px;
+  cursor: pointer;
+}
+.group summary::after {
+  content: "";
+  grid-area: 1 / 2;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  margin: -4px 4px 0 0;
+  border: solid #007fae;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.group[open] summary::after { margin-top: 4px; transform: rotate(225deg); }
+.group .clip { grid-column: 1; }
+.group span { grid-column: 1 / -1; color: #48606d; font-size: .865rem; }
+.peer .group[open] .clip { white-space: normal; }
 
 /* A new group. The whole row is the box to tick. */
 .picker form { flex: 1; min-height: 0; overflow: auto; padding: 0 18px; }

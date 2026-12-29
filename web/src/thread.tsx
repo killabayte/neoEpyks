@@ -91,7 +91,7 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
     const next = before && !before.call && before.from === event.from && dayOf(before.at) === dayOf(event.at);
     return <Bubble message={event} person={person.members.find(({ id }) => id === event.from)} run={next ? "next" : "first"} />;
   };
-  const names = person.members?.map(({ name }) => name).join(", ");
+  const names = person.members?.filter(({ id }) => id !== me.id).concat(me).map(({ name }) => name).join(", ");
 
   return (
     <section class="thread">
@@ -99,10 +99,12 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
         <button class="round back" aria-label={t.back} title={t.back} onClick={() => history.back()}><Icon name="back" /></button>
         <Portrait person={person} />
         {person.members ? (
-          <div class="identity">
-            <h1 class="clip" title={person.name}><bdi>{person.name}</bdi></h1>
-            <p class="clip" title={names}>{names}</p>
-          </div>
+          <details class="group">
+            <summary>
+              <h1 class="clip"><bdi>{person.name}</bdi></h1>
+              <span class="clip">{names}</span>
+            </summary>
+          </details>
         ) : <h1><bdi>{person.name}</bdi></h1>}
         {!home.call && !person.members && <Answer label={t.call} act={call} />}
       </header>
@@ -117,7 +119,7 @@ export function Thread({ home, person, outbox, refresh, missed, call }: {
               <Bubble message={message}>
                 {message.state === "pending" && outbox.stuck && <small>{t.notSentYet}</small>}
                 {message.state === "refused" && (
-                  <small>{t.notSent}<button onClick={() => outbox.discard(message.id)}>{t.discard}</button></small>
+                  <small>{t.notSent}<button onClick={() => outbox.discard(message)}>{t.discard}</button></small>
                 )}
               </Bubble>
             </Fragment>

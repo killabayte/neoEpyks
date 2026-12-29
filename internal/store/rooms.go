@@ -55,7 +55,7 @@ func (s *Store) Contacts(account string) ([]Contact, error) {
 	rows, err := s.db.Query(`
 		WITH mine AS (
 			SELECT r.id, r.pair, r.name, r.created_at,
-				(SELECT MAX(committed_at) FROM events WHERE room_id = r.id) AS latest,
+				(SELECT committed_at FROM events WHERE room_id = r.id ORDER BY seq DESC LIMIT 1) AS latest,
 				(SELECT COUNT(*) FROM events e JOIN devices d ON d.id = e.sender_device_id
 					WHERE e.room_id = r.id AND e.seq > m.seen_seq AND d.account_id != ?1
 						AND (e.call IS NULL OR e.call NOT IN ('ended', 'declined'))) AS unread
@@ -68,7 +68,7 @@ func (s *Store) Contacts(account string) ([]Contact, error) {
 		SELECT r.id, r.name, r.id, r.unread,
 			(SELECT json_group_array(json_object('id', a.id, 'name', a.name) ORDER BY a.created_at, a.id)
 				FROM members m JOIN accounts a ON a.id = m.account_id WHERE m.room_id = r.id),
-			COALESCE(r.latest, r.created_at * 1000), r.created_at
+			COALESCE(r.latest, r.created_at), r.created_at
 		FROM mine r WHERE r.pair IS NULL
 		ORDER BY latest DESC NULLS LAST, since, 1`, account)
 	if err != nil {
@@ -128,7 +128,7 @@ func (s *Store) Group(room, creator, name string, others []string) (members []st
 	}
 	members = append([]string{creator}, others...)
 	slices.Sort(members)
-	if len(members) < 3 || len(members) > MaxGroup || len(slices.Compact(slices.Clone(members))) != len(members) {
+	if len(members) < 3 || len(members) > MaxGroup || len(slices.Compact(members)) < len(members) {
 		return nil, ErrMembers
 	}
 	err = s.write(func(tx *sql.Tx) error {
@@ -137,7 +137,7 @@ func (s *Store) Group(room, creator, name string, others []string) (members []st
 			(SELECT group_concat(account_id, ' ' ORDER BY account_id) FROM members WHERE room_id = id)
 			FROM rooms WHERE id = ?`, room).Scan(&by, &before, &with)
 		if err == nil {
-			if by != creator || before != name || with != strings.Join(members, " ") {
+			if by != creator || before != name || !slices.Equal(strings.Fields(with), members) {
 				return ErrConflict
 			}
 			return nil
@@ -145,7 +145,7 @@ func (s *Store) Group(room, creator, name string, others []string) (members []st
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO rooms (id, home, name, created_by, created_at)
-			SELECT ?, home, ?, id, ? FROM accounts WHERE id = ?`, room, name, time.Now().Unix(), creator); err != nil {
+			SELECT ?, home, ?, id, ? FROM accounts WHERE id = ?`, room, name, time.Now().UnixMilli(), creator); err != nil {
 			return err
 		}
 		for _, account := range members {
