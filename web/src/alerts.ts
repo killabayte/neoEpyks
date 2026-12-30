@@ -36,18 +36,22 @@ const notifications = () => soon(async (signal) => {
   return worker ? navigator.locks.request("notifications", { signal }, () => worker.getNotifications()) : [];
 });
 
-/** Nothing reaches this browser any more, and nothing about calls stays on its screen. Only the choice itself has to go at once. */
+/**
+ * Nothing reaches this browser any more, and nothing about calls stays on its screen. Only the choice itself has to go at once. If the
+ * worker is just showing something, that comes before, and if it does not get done, this fails.
+ */
 async function dispose(): Promise<void> {
-  await caches.delete("alerts");
+  const since = await navigator.locks.request("choice", { signal: AbortSignal.timeout(1000) }, async () => {
+    await caches.delete("alerts");
+    return Date.now();
+  });
   const found = registration();
   await Promise.all([
-    // Also if that takes long. But then somebody can have turned them on again, and theirs stay.
+    // Also if that takes long. But then somebody can have turned them on again, and what came after that stays.
     soon(async () => {
       const worker = await found;
       await navigator.locks.request("notifications", async () => {
-        const all = await worker?.getNotifications() ?? [];
-        const next = await chosen().catch(() => {});
-        for (const notification of all) if (notification.data.device !== next) notification.close();
+        for (const notification of await worker?.getNotifications() ?? []) if (notification.data.at <= since) notification.close();
       });
     }),
     soon(async (signal) => {

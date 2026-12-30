@@ -915,7 +915,8 @@ test("without a connection nobody waits with an open microphone", async ({ brows
       await bob.route("**/api/home", async (route) => {
         const response = await route.fetch();
         const now = await response.json();
-        if (another) now.call = { id: "ANOTHER", contact: now.call.contact, caller: now.call.contact, rings: true, left: 20_000, answered: false, show: "" };
+        const { id } = now.people.find((person: any) => !person.members && person.id !== now.call.contact);
+        if (another) now.call = { id: "ANOTHER", contact: id, caller: id, rings: true, left: 20_000, answered: false, show: "" };
         await late;
         await route.fulfill({ response, json: now });
       }, { times: 1 });
@@ -928,8 +929,14 @@ test("without a connection nobody waits with an open microphone", async ({ brows
     expect(await microphones(bob)).toEqual(["ended"]);
     const ends = requests(bob, "/end");
     goOn();
-    if (another) await expect(button(bob, "Answer")).toBeVisible();
-    else {
+    if (another) {
+      await expect(button(bob, "Answer")).toBeVisible();
+      // It stops, and nobody shall call back the wrong person.
+      await look(bob);
+      await expect(button(bob, "Answer")).toHaveCount(0);
+      await expect(button(bob, "Call again")).toHaveCount(0);
+      await expect(bob.getByText("No connection to neoEpyks")).toHaveCount(0);
+    } else {
       await expect.poll(() => ends).toEqual(["POST"]);
       await button(alice, "Back to the conversation").click(); // she does not wait for nobody
     }
@@ -1105,6 +1112,34 @@ test("a notification that names nobody never answers", async ({ browser }) => {
   });
   await screen.deliver(await rings(alice, device));
   expect(await screen.shown()).toEqual(unnamed);
+});
+
+test("nobody reads a name after the notifications are off", async ({ browser }) => {
+  const { alice, bob, device, names, screen } = await ready(browser);
+  const { mute } = await line(bob);
+  await expect(status(bob)).toHaveText("Call alerts are on.");
+  mute();
+  await hide(bob, true);
+  // The worker has found the choice, but to read it takes a while.
+  const worker = await screen.running();
+  await worker.evaluate(() => {
+    const read = Response.prototype.text;
+    Response.prototype.text = async function () {
+      const text = await read.call(this);
+      await new Promise((resolve) => ((self as any).goOn = resolve));
+      return text;
+    };
+  });
+  await screen.send(await rings(alice, device));
+  await waits(worker);
+  await button(bob, "Turn off").click();
+  await expect(bob.getByRole("alert")).toHaveText("Couldn’t turn off call alerts. Try again.");
+  await expect(button(bob, "Turn off")).toBeEnabled();
+  await goesOn(worker);
+  await expect.poll(screen.shown).toEqual(calling(names[0]));
+  await button(bob, "Turn off").click();
+  await expect(status(bob)).toHaveText("Keep this page open for calls.");
+  expect(await screen.shown()).toEqual([]);
 });
 
 test("the browser plays the others after the first press", async ({ browser }) => {
@@ -1536,20 +1571,17 @@ test("whoever turns the notifications off gets none, even if the browser fails a
   expect((await kept(bob))[0]).toBeNull();
   expect(asks).toEqual([]);
 
-  // Or if it takes long to find what is shown. That goes later, but not what the next person has got meanwhile.
+  // Or if it takes long to find what is shown. That goes later, but not what came after they were turned on again.
   const shown = () => bob.evaluate(async () => (await (await navigator.serviceWorker.getRegistration())!.getNotifications()).map(({ title }) => title));
   for (const part of ["getRegistration", "getNotifications"] as const) {
     await bob.reload();
     await button(bob, "Turn on call alerts").click();
     await expect(status(bob)).toHaveText("Call alerts are on.");
-    const { device } = await home(bob);
     await hide(bob, true); // a page in front takes away whatever does not ring
-    await bob.evaluate(async ([part, device]) => {
+    await bob.evaluate(async (part) => {
       const worker = (await navigator.serviceWorker.getRegistration())!;
-      await navigator.locks.request("notifications", async () => {
-        await worker.showNotification("Mine", { tag: "mine", data: { call: "MINE", device } });
-        await worker.showNotification("Next", { tag: "next", data: { call: "NEXT", device: "NEXT" } });
-      });
+      const show = (window as any).show = (title: string) => worker.showNotification(title, { tag: title, data: { call: title, at: Date.now() } });
+      await navigator.locks.request("notifications", () => show("First"));
       const all: any = part === "getRegistration" ? ServiceWorkerContainer.prototype : ServiceWorkerRegistration.prototype;
       const read = all[part];
       const late = new Promise<void>((resolve) => ((window as any).goOn = resolve));
@@ -1557,17 +1589,16 @@ test("whoever turns the notifications off gets none, even if the browser fails a
         await late;
         return read.apply(this, what);
       };
-    }, [part, device] as const);
+    }, part);
     await button(bob, "Turn off").click();
     await expect(status(bob)).toHaveText("Keep this page open for calls.");
     await expect(button(bob, "Turn on call alerts")).toBeEnabled();
     await bob.evaluate(async () => {
-      await (await caches.open("alerts")).put("/choice", new Response("NEXT"));
+      await (window as any).show("Second");
       (window as any).goOn();
     });
-    await expect.poll(shown).toEqual(["Next"]);
+    await expect.poll(shown).toEqual(["Second"]);
     await bob.evaluate(async () => {
-      await caches.delete("alerts");
       for (const notification of await (await navigator.serviceWorker.getRegistration())!.getNotifications()) notification.close();
     });
   }

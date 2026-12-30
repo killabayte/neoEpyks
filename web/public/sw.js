@@ -88,18 +88,20 @@ const tagOf = (call) => `call-${call}`;
 const inTurn = (act) => navigator.locks.request("notifications", act);
 
 /**
- * Only the person who turned the notifications on learns something about a call. A page can take that back at any moment, and then
- * removes what is shown. until: as long as it rings. Only a notification that has it answers.
+ * Only the person who turned the notifications on learns something about a call. A page can take that back at any moment, but not
+ * between the look at the choice and the notification. Then it removes what was shown until then. until: as long as it rings. Only a
+ * notification that has it answers.
  */
-const show = (title, { call, device, until }, lang, options) => inTurn(async () => {
+const show = (title, { call, device, until }, lang, options) => inTurn(() => navigator.locks.request("choice", async () => {
   const chosen = await caches.match("/choice").then((choice) => choice?.text()).catch(() => {});
   if (until && over.has(call)) return; // what became of it comes next, or the person knows
-  const all = chosen === device && !(until <= Date.now());
+  const at = Date.now();
+  const all = chosen === device && !(until <= at);
   await registration.showNotification(all ? title : "neoEpyks", {
     tag: tagOf(call), icon: "/icon-192.png", lang,
-    ...(all ? { data: { call, device, until }, ...options } : { data: { call, device }, body: texts[lang].look, silent: true }),
+    ...(all ? { data: { call, device, at, until }, ...options } : { data: { call, device, at }, body: texts[lang].look, silent: true }),
   });
-});
+}));
 
 /** The windows of neoEpyks, the one that was used last comes first. */
 const pages = async () => (await clients.matchAll({ type: "window", includeUncontrolled: true })).filter(({ url }) => new URL(url).pathname === "/");

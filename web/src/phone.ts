@@ -176,7 +176,8 @@ export class Phone {
   }
 
   /** Compares the call in this window with what the server says now. */
-  follow({ me, people, call, lastCall, asked }: Home): void {
+  follow(home: Home): void {
+    const { me, people, call, lastCall, asked } = home;
     this.me = me.id;
     this.seen = call;
     const rings = call?.rings ? call.id : undefined;
@@ -191,9 +192,10 @@ export class Phone {
       };
     }
     this.beside = call && call.page !== page ? call.id : undefined;
-    // A new call matters more than the reason why the last one ended. An older home can still show that last one as new.
+    // A new call matters more than the reason why the last one ended. An older home can still show that last one as new, but
+    // whatever rings here is another one.
     const { problem, beside } = this;
-    if (problem && beside && beside !== problem.beside && asked >= problem.since) this.read();
+    if (problem && beside && beside !== problem.beside && (asked >= problem.since || this.other(home)?.rings)) this.read();
     const { held } = this;
     if (asked >= (held?.turn ?? 0)) {
       this.asked = asked;
