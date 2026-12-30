@@ -54,6 +54,8 @@ export class Phone {
   problem: { contact: string; problem: Problem; beside: string | undefined; since: number } | undefined;
   /** Calls that ended here, and when the server knew it. What it said before still shows them. */
   private over = new Map<string, number>();
+  /** When this window gave up waiting for a word about its answer. An older home is no reason to ring again. */
+  private lost = 0;
   /** The last call of this window did not work. Otherwise its person hung up. */
   private failed = false;
   private attempts = 0;
@@ -75,7 +77,7 @@ export class Phone {
 
   /** A call that rings for this person, or that another window holds. */
   other({ call, asked }: Home): Ring | undefined {
-    if (!call || this.held || call.page === page || asked < (this.over.get(call.id) ?? 0)) return undefined;
+    if (!call || this.held || call.page === page || asked < Math.max(this.lost, this.over.get(call.id) ?? 0)) return undefined;
     return call.rings && call.id === this.expired ? undefined : call;
   }
 
@@ -140,11 +142,10 @@ export class Phone {
     this.begin(held);
     // Without an answer the next home says whether this window has the call. If not, it still rings everywhere. But without a
     // home nobody knows, and the microphone does not stay open for that: 15 seconds for the answer, and as many for a home.
-    // What the last one said counts no more then.
     return this.claim(held, ring, (held) => {
       held.deadline = window.setTimeout(() => {
         this.failed = true;
-        this.over.set(ring.id, performance.now());
+        this.lost = performance.now();
         this.explain(held, "server");
       }, patience);
       this.confirm(held);

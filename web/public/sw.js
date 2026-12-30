@@ -138,6 +138,7 @@ self.addEventListener("notificationclick", (event) => {
 
 /** The page decides whether the call can still be answered. Nothing about it stands in the address: a link must never open a microphone. */
 async function open({ call, device, until }) {
+  const at = Date.now();
   let last;
   for (const page of await pages()) {
     // One that is out of sight can be asleep, and only focus() wakes it.
@@ -149,7 +150,7 @@ async function open({ call, device, until }) {
   const page = await (last ? last.focus() : clients.openWindow("/"));
   // To wake up or to load takes a while. The notification stays until then.
   if (!page || !await ask(page, { kind: "here" }, 30_000)) return false;
-  if (Date.now() < until) page.postMessage({ kind: "answer", call, device, until });
+  if (Date.now() < until) page.postMessage({ kind: "answer", call, device, until, at });
   return true;
 }
 

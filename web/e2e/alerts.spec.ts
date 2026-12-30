@@ -204,6 +204,18 @@ const goesOn = (worker: Worker) => worker.evaluate(() => (self as any).goOn());
 
 const home = (page: Page): Promise<any> => page.evaluate(() => fetch("/api/home").then((response) => response.json()));
 
+/** Whoever used this browser is gone. A home that is on its way would bring them back, so none may be. */
+async function forgets(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((held) => {
+    void navigator.locks.request("session", () => {
+      held();
+      return new Promise<void>((resolve) => ((window as any).release = resolve));
+    });
+  }));
+  await page.context().clearCookies();
+  await page.evaluate(() => (window as any).release());
+}
+
 /** Alice calls. Returns what the server sends to a browser of Bob while it rings. */
 async function rings(alice: Page, device: string, language = "en"): Promise<Word> {
   await button(alice, "Call").click();
@@ -216,6 +228,11 @@ const hide = (page: Page, hidden: boolean) => page.evaluate((hidden) => {
   Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
   document.dispatchEvent(new Event("visibilitychange"));
 }, hidden);
+
+/** What the browser tells the worker about that. A page of this browser is never out of its sight. */
+const sight = (worker: Worker, sight: DocumentVisibilityState) => worker.evaluate((sight) => {
+  Object.defineProperty((self as any).WindowClient.prototype, "visibilityState", { value: sight, configurable: true });
+}, sight);
 
 const talking = async (...pages: Page[]) => {
   for (const page of pages) await expect(page.locator(".side > :not(.ringing) .people li")).toHaveCount(2);
@@ -309,19 +326,57 @@ test("a page that nobody sees leaves the notification there", async ({ browser }
       return resume.call(this);
     };
   });
-  const ring = await rings(alice, device);
-  await screen.send(ring);
-  await expect.poll(() => bob.evaluate(() => typeof (window as any).goOn)).toBe("function");
+  const begins = async () => {
+    await expect.poll(() => bob.evaluate(() => typeof (window as any).goOn)).toBe("function");
+    return () => bob.evaluate(() => {
+      (window as any).goOn();
+      (window as any).goOn = undefined;
+    });
+  };
+  // The page tells the worker so, which would otherwise wait.
+  await (await screen.running()).evaluate(() => {
+    const wait = setTimeout;
+    (self as any).setTimeout = (act: () => void, time: number, ...rest: any[]) => wait(act, time === 2000 ? 60_000 : time, ...rest);
+  });
+  await screen.send(await rings(alice, device));
+  const second = await begins();
   await hide(bob, true);
-  await bob.evaluate(() => (window as any).goOn());
+  await second();
   await expect.poll(screen.shown).toEqual(calling(names[0]));
+  await bob.waitForTimeout(200);
+  expect(await screen.shown()).toEqual(calling(names[0]));
+  await button(alice, "Hang up").click();
+  await hide(bob, false);
+  await expect.poll(screen.shown).toEqual([]);
+
+  // Or while it asks what is shown.
+  await hide(bob, true);
+  await screen.deliver(await rings(alice, device));
+  await look(bob);
+  const third = await begins();
+  const visit = bob.waitForResponse("**/api/home");
+  await hide(bob, false);
+  await visit;
+  await bob.evaluate(() => {
+    const read = ServiceWorkerRegistration.prototype.getNotifications;
+    ServiceWorkerRegistration.prototype.getNotifications = async function (...what) {
+      const all = await read.apply(this, what);
+      await new Promise((resolve) => ((window as any).goOn = resolve));
+      return all;
+    };
+  });
+  await third();
+  const list = await begins();
+  await hide(bob, true);
+  await list();
   await bob.waitForTimeout(200);
   expect(await screen.shown()).toEqual(calling(names[0]));
 });
 
 test("nobody reads the list while a notification begins to show", async ({ browser }) => {
-  // Chrome can lose the notification then. It happened when a page out of sight heard of the call at the same moment.
+  // Chrome can lose the notification then. It happened when a page heard of the call at the same moment.
   const { alice, bob, device, names, screen } = await ready(browser);
+  await silent(bob);
   const { mute } = await line(bob);
   await expect(status(bob)).toHaveText("Call alerts are on.");
   mute();
@@ -345,21 +400,55 @@ test("nobody reads the list while a notification begins to show", async ({ brows
       return show(...what);
     };
   });
-  await hide(bob, true);
   const ring = await rings(alice, device);
   await screen.send(ring);
   await waits(worker);
-  const before = await reads(worker);
+  const before = [await reads(bob), await reads(worker)];
+  await hide(bob, true);
   await screen.send({ ...ring, call: "ANOTHER" });
-  await look(bob);
-  await expect(button(bob, "Answer")).toBeVisible(); // that does not wait for the notifications
-  expect(await reads(bob)).toBe(0);
-  expect(await reads(worker)).toBe(before);
+  await expect.poll(() => worker.evaluate("steps.size")).toBe(2);
+  const visit = bob.waitForRequest("**/api/home");
+  await hide(bob, false);
+  await visit; // that does not wait for the notifications
+  expect([await reads(bob), await reads(worker)]).toEqual(before);
   await goesOn(worker);
-  await expect.poll(() => reads(worker)).toBe(before + 1);
+  await expect.poll(() => reads(worker)).toBe(before[1]! + 1);
   await waits(worker);
   await goesOn(worker);
   await expect.poll(screen.shown).toEqual(expect.arrayContaining(calling(names[0])));
+});
+
+test("a browser that does not say what it shows keeps nobody waiting", async ({ browser }) => {
+  const { alice, bob, device, names, screen } = await ready(browser);
+  await silent(bob);
+  const { mute } = await line(bob);
+  await expect(status(bob)).toHaveText("Call alerts are on.");
+  mute();
+  const breaks = (part: "getRegistration" | "getNotifications") => bob.evaluate((part) => {
+    const all: any = part === "getRegistration" ? ServiceWorkerContainer.prototype : ServiceWorkerRegistration.prototype;
+    const read = all[part];
+    (window as any).goOn = () => {};
+    all[part] = async function (...what: any[]) {
+      await new Promise<void>((resolve) => ((window as any).goOn = resolve));
+      all[part] = read;
+      return read.apply(this, what);
+    };
+  }, part);
+  // The page rings, and the worker shows it meanwhile.
+  await breaks("getRegistration");
+  const ring = await rings(alice, device);
+  await screen.deliver(ring);
+  expect(await screen.shown()).toEqual(calling(names[0]));
+  await expect(button(bob, "Answer")).toBeVisible();
+  await bob.evaluate(() => (window as any).goOn());
+
+  // It ends. The page sees that, but not that a notification still says that it rings.
+  await breaks("getNotifications");
+  await button(alice, "Hang up").click();
+  await screen.send({ ...ring, kind: "missed" });
+  await expect(button(bob, "Answer")).toHaveCount(0);
+  await bob.evaluate(() => (window as any).goOn());
+  await expect.poll(screen.shown).toEqual(quiet("Missed call"));
 });
 
 test("a page in front rings itself, unless the browser keeps it silent", async ({ browser }) => {
@@ -597,8 +686,35 @@ test("a microphone that opens too late closes again", async ({ browser }) => {
     await hide(bob, false);
     await closes();
   }
-  // The press counts as long as the server has said that it rings.
+  // Or before the worker has given the press to the page.
   const worker = await screen.running();
+  await bob.goto(site);
+  await expect(status(bob)).toHaveText("Call alerts are on.");
+  await hide(bob, true);
+  await bob.evaluate(() => {
+    const say = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (word: unknown) {
+      if (word) (window as any).goOn = () => say.call(this, word);
+      else say.call(this, word);
+    };
+  });
+  await screen.deliver(await rings(alice, device));
+  await sight(worker, "hidden");
+  await screen.press();
+  await microphone.opening(); // it says that it is here
+  await hide(bob, false);
+  await hide(bob, true);
+  await microphone.goOn();
+  await expect.poll(async () => (await screen.shown()).filter(({ actions }) => actions)).toEqual([]);
+  await bob.waitForTimeout(200);
+  await hide(bob, false);
+  await expect(button(bob, "Answer")).toBeVisible();
+  await bob.waitForTimeout(300);
+  expect(await microphones(bob)).toEqual([]);
+  expect(answers).toEqual([]);
+  await button(alice, "Hang up").click();
+  await bob.goto("about:blank");
+  // The press counts as long as the server has said that it rings.
   await slowly(worker, "json", 2000);
   const ring = await rings(alice, device);
   await screen.send(ring);
@@ -615,7 +731,7 @@ test("a microphone that opens too late closes again", async ({ browser }) => {
 
   // Somebody else signs in, in another tab of this browser.
   await presses();
-  await bob.context().clearCookies();
+  await forgets(bob);
   const page = await bob.context().newPage();
   await page.goto(invite());
   await page.getByLabel("Your name").fill("Successor");
@@ -641,7 +757,8 @@ test("somebody else in the same browser learns nothing and answers nothing", asy
   await screen.send(ring);
   await waits(worker);
   await screen.press();
-  await bob.context().clearCookies();
+  await bob.goto(`${site}/icon.svg`);
+  await forgets(bob);
   await bob.goto(invite());
   await bob.getByLabel("Your name").fill("Stranger");
   await button(bob, "Accept the invitation").click();
@@ -732,6 +849,7 @@ test("in a group the answer of somebody else is not the own one", async ({ brows
 
 test("without a connection nobody waits with an open microphone", async ({ browser }) => {
   const { alice, bob, device, screen } = await ready(browser);
+  (await line(bob)).mute(); // it asks only when the test wants it
   await bob.goto("about:blank");
   await screen.deliver(await rings(alice, device));
   await bob.addInitScript(() => {
@@ -752,6 +870,29 @@ test("without a connection nobody waits with an open microphone", async ({ brows
   await bob.unrouteAll({ behavior: "ignoreErrors" });
   await look(bob);
   await expect(button(bob, "Answer")).toBeVisible();
+
+  // The server has given this window the call, but the page hears it only after it has closed the microphone.
+  await button(alice, "Hang up").click();
+  await bob.goto("about:blank");
+  let goOn = () => {};
+  const late = new Promise<void>((resolve) => (goOn = resolve));
+  await bob.route("**/answer", async (route) => {
+    await route.fetch();
+    await bob.route("**/api/home", async (route) => {
+      const response = await route.fetch();
+      await late;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await route.abort();
+  });
+  await screen.deliver(await rings(alice, device));
+  await screen.press();
+  await bob.goto(site);
+  await expect(bob.getByText("No connection to neoEpyks")).toBeVisible();
+  expect(await microphones(bob)).toEqual(["ended"]);
+  const ends = requests(bob, "/end");
+  goOn();
+  await expect.poll(() => ends).toEqual(["POST"]);
 });
 
 test("a press without a connection is not kept for later", async ({ browser }) => {
@@ -1297,20 +1438,19 @@ test("a page that says nothing does not keep the notification away", async ({ br
   const worker = await screen.running();
   await worker.evaluate(() => {
     const worker = self as any;
-    Object.defineProperty(worker.WindowClient.prototype, "visibilityState", { get: () => worker.sight, configurable: true });
-    worker.sight = "hidden";
     const wait = setTimeout;
     worker.waited = 0;
     worker.setTimeout = (act: (...what: any[]) => void, time: number, ...rest: any[]) =>
       wait((...what) => (worker.waited = time, act(...what)), time === 30_000 ? 500 : time, ...rest);
   });
+  await sight(worker, "hidden");
   await screen.press();
   await expect.poll(() => worker.evaluate(() => (self as any).waited)).toBe(30_000);
   await bob.waitForTimeout(200);
   expect(await screen.opened()).toBeUndefined();
   expect(await ringing()).toEqual(calling(names[0]));
   // Now it is in sight.
-  await worker.evaluate(() => void ((self as any).sight = "visible"));
+  await sight(worker, "visible");
   await screen.press();
   await expect.poll(screen.opened).toBe("/");
   const next = await bob.context().newPage();
@@ -1381,6 +1521,8 @@ test("a tab of somebody who was here before turns nothing off", async ({ browser
     await old.reload();
     await button(old, "Turn on call alerts").click();
     await expect(status(old)).toHaveText("Call alerts are on.");
+    (await line(old)).mute(); // it asks only when the test wants it
+    await expect(status(old)).toHaveText("Call alerts are on.");
     let goOn: (() => void) | undefined;
     if (late === "text") {
       await old.evaluate(() => {
@@ -1429,6 +1571,38 @@ test("a tab of somebody who was here before turns nothing off", async ({ browser
   }
 });
 
+test("whoever accepts an invitation does not wait long for another tab", async ({ browser }) => {
+  const old = await enter(browser, invite(), "Waiting");
+  (await line(old)).mute();
+  let goOn = () => {};
+  const late = new Promise<void>((resolve) => (goOn = resolve));
+  const asked = old.waitForRequest("**/api/home");
+  await old.route("**/api/home", async (route) => {
+    await late;
+    await route.fulfill({ status: 410 });
+  }, { times: 1 });
+  await look(old);
+  await asked;
+  await old.context().clearCookies();
+  const page = await old.context().newPage();
+  await page.addInitScript(() => {
+    const wait = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = (time) => wait(time === 15_000 ? 1500 : time);
+  });
+  await page.goto(invite());
+  await page.getByLabel("Your name").fill("Newcomer");
+  const joins = requests(page, "/api/join");
+  await button(page, "Accept the invitation").click();
+  await expect(page.getByText("That did not work. Check the internet connection and try again.")).toBeVisible();
+  const answered = old.waitForResponse((response) => response.status() === 410);
+  goOn();
+  await answered;
+  await page.waitForTimeout(200);
+  expect(joins).toEqual([]); // it does not come later by itself
+  await button(page, "Accept the invitation").click();
+  await expect(page.locator(".profile")).toHaveText(/Newcomer$/);
+});
+
 test("whoever allows the notifications too late turns nothing on", async ({ browser }) => {
   const old = await enter(browser, invite(), "Slow", both);
   await subscribes(old);
@@ -1441,9 +1615,8 @@ test("whoever allows the notifications too late turns nothing on", async ({ brow
   await button(old, "Turn on call alerts").click();
   await expect.poll(() => old.evaluate(() => typeof (window as any).allow)).toBe("function");
   await old.route("**/api/home", (route) => route.abort());
-  await old.waitForTimeout(300); // every answer would bring the session back
   await old.evaluate(() => localStorage.removeItem("asks"));
-  await old.context().clearCookies();
+  await forgets(old);
   const page = await old.context().newPage();
   await page.goto(invite());
   await page.getByLabel("Your name").fill("Quick");
