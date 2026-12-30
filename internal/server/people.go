@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/killabayte/neoEpyks/internal/push"
@@ -27,6 +28,7 @@ type people struct {
 	calls *calls
 	push  *push.Sender
 	pace  pace
+	fresh *sync.Map // the last new push address of a device, see settles
 }
 
 func (p people) join(w http.ResponseWriter, r *http.Request) {

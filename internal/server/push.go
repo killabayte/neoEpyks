@@ -18,6 +18,22 @@ type hush struct {
 	until time.Time // no browser needs it afterwards
 }
 
+// settles is for how long a push service may be wrong about a new address. For a second or two Google says of some that they are
+// gone, and after that they work.
+var settles = time.Minute
+
+type freshAddress struct {
+	endpoint string
+	since    time.Time
+}
+
+// settled tells whether one can believe that an address is gone.
+func (p people) settled(to store.Push) bool {
+	last, _ := p.fresh.Load(to.Device)
+	fresh, _ := last.(freshAddress)
+	return fresh.endpoint != to.Endpoint || time.Since(fresh.since) >= settles
+}
+
 // quiet ends the ringing for a person. It happens once in a call.
 func (s *side) quiet(what, by string) {
 	s.over <- hush{what, by, time.Now().Add(2 * time.Minute)}
@@ -51,7 +67,7 @@ func (p people) tell(account, call, what string, until time.Time, meant func(sto
 			continue
 		}
 		err := p.push.Send(browser, message, until, func(err error) {
-			if errors.Is(err, push.ErrGone) {
+			if errors.Is(err, push.ErrGone) && p.settled(browser) {
 				err = p.store.Forget(browser)
 			}
 			if err != nil {
@@ -111,6 +127,9 @@ func (p people) subscribe(w http.ResponseWriter, r *http.Request, me store.Sessi
 	if errors.Is(err, store.ErrNoDevice) {
 		w.WriteHeader(http.StatusGone)
 		return
+	}
+	if err == nil && !body.Kept {
+		p.fresh.Store(me.Device, freshAddress{to.Endpoint, time.Now()})
 	}
 	answer(w, struct{}{}, err)
 }

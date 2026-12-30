@@ -380,6 +380,9 @@ func TestTheLastWordIsNeededForTwoMinutesAfterTheEnd(t *testing.T) {
 }
 
 func TestAnAddressThatIsGone(t *testing.T) {
+	before := settles
+	t.Cleanup(func() { settles = before })
+	settles = 0
 	h := newPair(t)
 	there := func() string {
 		t.Helper()
@@ -474,6 +477,32 @@ func TestAnAddressThatIsGone(t *testing.T) {
 	h.arrive(call.ID, "b3 declined")
 	if got := there(); got != busy.Endpoint {
 		t.Errorf("after an error of the push service: %q", got)
+	}
+}
+
+// Google does not know every new address at once.
+func TestANewAddressCannotBeGone(t *testing.T) {
+	h := newPair(t)
+	asked := make(chan bool, 10)
+	h.pushes.Answers = func(string) (int, http.Header) {
+		asked <- true
+		return 410, nil
+	}
+	address := h.pushes.Subscribe("new")
+	if code := h.subscribes("b2", address); code != 200 {
+		t.Fatal(code)
+	}
+	for i := range 3 {
+		call, _ := h.call("a1", "b2")
+		select {
+		case <-asked:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("call %d: nobody was asked", i)
+		}
+		h.act("b2", call.ID, "end")
+	}
+	if code := h.puts("b2", address, true); code != 200 {
+		t.Errorf("a kept address: %d", code)
 	}
 }
 
