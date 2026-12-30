@@ -37,14 +37,18 @@ const notifications = () => soon(async (signal) => {
 });
 
 /**
- * Nothing reaches this browser any more, and nothing about calls stays on its screen. Only the choice itself has to go at once. If the
- * worker is just showing something, that comes before, and if it does not get done, this fails.
+ * Nothing reaches this browser any more, and nothing about calls stays on its screen. If the worker is just showing something, that
+ * comes before, and patience says how long this waits for it. agreed: what else has to work, or everything stays as it is.
  */
-async function dispose(): Promise<void> {
-  const since = await navigator.locks.request("choice", { signal: AbortSignal.timeout(1000) }, async () => {
+async function dispose(patience?: AbortSignal, agreed = async () => true): Promise<boolean> {
+  const since = await navigator.locks.request("choice", { signal: patience }, async () => {
+    const last = await chosen().catch(() => undefined);
     await caches.delete("alerts");
-    return Date.now();
+    if (await agreed()) return Date.now();
+    if (last !== undefined) await choose(last);
+    return undefined;
   });
+  if (since === undefined) return false;
   const found = registration();
   await Promise.all([
     // Also if that takes long. But then somebody can have turned them on again, and what came after that stays.
@@ -59,6 +63,7 @@ async function dispose(): Promise<void> {
       if (!signal.aborted) await old?.unsubscribe();
     }),
   ]);
+  return true;
 }
 
 export class Alerts {
@@ -98,12 +103,8 @@ export class Alerts {
   });
 
   turnOff = (): Promise<void> => this.busily(async () => {
-    const done = await alone(async () => {
-      if (await this.tell() !== 200) return false;
-      this.told = "";
-      await dispose();
-      return true;
-    }).catch(() => false);
+    const done = await alone(() => dispose(AbortSignal.timeout(1000), async () => await this.tell() === 200)).catch(() => false);
+    if (done) this.told = "";
     this.show(done ? { state: "off" } : { stuck: true });
   });
 
@@ -161,7 +162,7 @@ export class Alerts {
    */
   private tell(subscription?: PushSubscription, kept = false): Promise<number> {
     const body = subscription && JSON.stringify({ ...subscription.toJSON(), language, kept });
-    return fetch("/api/push", { method: body ? "PUT" : "DELETE", headers: { device: this.device }, body, signal: AbortSignal.timeout(patience) })
+    return fetch("/api/push", { method: body ? "PUT" : "DELETE", headers: { device: this.device }, body, keepalive: true, signal: AbortSignal.timeout(patience) })
       .then(({ status }) => status, () => 0);
   }
 
@@ -247,7 +248,7 @@ export async function notices(): Promise<(now: Visit) => Press | undefined> {
   const pressed = press;
   return (now) => {
     // Nobody is signed in here, and whoever comes next decides anew. That is later than this, see inTurn().
-    if (supported && (now === "outside" || now === "signed-out")) alone(dispose).catch(() => {});
+    if (supported && (now === "outside" || now === "signed-out")) alone(() => dispose()).catch(() => {});
     const home = typeof now === "object" ? now : undefined;
     const rings = home?.call?.rings ? home.call.id : undefined;
     const seen = home !== undefined && !document.hidden;

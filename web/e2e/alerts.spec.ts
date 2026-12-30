@@ -1132,14 +1132,32 @@ test("nobody reads a name after the notifications are off", async ({ browser }) 
   });
   await screen.send(await rings(alice, device));
   await waits(worker);
+  const asks = requests(bob, "/api/push");
   await button(bob, "Turn off").click();
   await expect(bob.getByRole("alert")).toHaveText("Couldn’t turn off call alerts. Try again.");
   await expect(button(bob, "Turn off")).toBeEnabled();
+  expect(asks).toEqual([]); // so they are really on
   await goesOn(worker);
   await expect.poll(screen.shown).toEqual(calling(names[0]));
   await button(bob, "Turn off").click();
   await expect(status(bob)).toHaveText("Keep this page open for calls.");
   expect(await screen.shown()).toEqual([]);
+  expect(asks).toEqual(["DELETE"]);
+
+  // Nobody waits for it when the page hears that Bob is signed out, but his caller goes as well.
+  await button(bob, "Turn on call alerts").click();
+  await expect(status(bob)).toHaveText("Call alerts are on.");
+  await button(alice, "Hang up").click();
+  await worker.evaluate(() => void ((self as any).goOn = undefined));
+  await screen.send(await rings(alice, device));
+  await waits(worker);
+  await bob.route("**/api/home", (route) => route.fulfill({ status: 410 }));
+  await look(bob);
+  await expect(bob.getByRole("heading", { name: "You are signed out on this browser" })).toBeVisible();
+  await bob.waitForTimeout(1500);
+  await goesOn(worker);
+  await expect.poll(() => kept(bob)).toEqual([null, null]);
+  await expect.poll(screen.shown).toEqual([]);
 });
 
 test("the browser plays the others after the first press", async ({ browser }) => {
@@ -1553,9 +1571,11 @@ test("whoever turns the notifications off gets none, even if the browser fails a
   await expect(status(bob)).toHaveText("Call alerts are on.");
   // As long as the browser remembers the choice, a page would turn them on again.
   await breaks("choice");
+  const deletions = requests(bob, "/api/push");
   await button(bob, "Turn off").click();
   await expect(bob.getByRole("alert")).toHaveText("Couldn’t turn off call alerts. Try again.");
   await expect(status(bob)).toHaveText("Call alerts are on.");
+  expect(deletions).toEqual([]);
   await breaks("worker");
   await button(bob, "Turn off").click();
   await expect(status(bob)).toHaveText("Keep this page open for calls.");
