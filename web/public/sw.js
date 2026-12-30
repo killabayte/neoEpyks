@@ -61,7 +61,7 @@ async function ring({ call, device, language }) {
   const now = await fetch(`/api/calls/${call}/ring`, { headers: { device }, signal: AbortSignal.timeout(10_000) })
     .then((answer) => (answer.ok ? answer.json() : undefined)).catch(() => {});
   const t = texts[language];
-  const shown = await registration.getNotifications().catch(() => []);
+  const shown = await inTurn(() => registration.getNotifications()).catch(() => []);
   if (!now) {
     // It is over, or nobody knows. The word that says why can have come before this one.
     if (!shown.some(({ tag }) => tag === tagOf(call))) await show("neoEpyks", { call, device }, language, { body: t.look, silent: true });
@@ -84,11 +84,14 @@ async function stop({ kind, call, device, language }) {
 
 const tagOf = (call) => `call-${call}`;
 
+/** See notifications() in alerts.ts. */
+const inTurn = (act) => navigator.locks.request("notifications", act);
+
 /**
  * Only the person who turned the notifications on learns something about a call. A page can take that back at any moment, and then
- * removes what is shown, so the two take turns. until: as long as it rings. Only a notification that has it answers.
+ * removes what is shown. until: as long as it rings. Only a notification that has it answers.
  */
-const show = (title, { call, device, until }, lang, options) => navigator.locks.request("notifications", async () => {
+const show = (title, { call, device, until }, lang, options) => inTurn(async () => {
   const chosen = await caches.match("/choice").then((choice) => choice?.text()).catch(() => {});
   if (until && over.has(call)) return; // what became of it comes next, or the person knows
   const all = chosen === device && !(until <= Date.now());

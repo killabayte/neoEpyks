@@ -74,7 +74,8 @@ async function alerts(page: Page) {
   return {
     running,
     shown: () => desk.evaluate(async () => {
-      const all = await (await navigator.serviceWorker.getRegistration())!.getNotifications();
+      const read = async () => (await navigator.serviceWorker.getRegistration())!.getNotifications();
+      const all: Notification[] = await navigator.locks.request("notifications", read);
       return all.map(({ title, body, silent, actions }: any) => ({ title, body, silent, actions: actions.length }));
     }),
     send,
@@ -316,6 +317,49 @@ test("a page that nobody sees leaves the notification there", async ({ browser }
   await expect.poll(screen.shown).toEqual(calling(names[0]));
   await bob.waitForTimeout(200);
   expect(await screen.shown()).toEqual(calling(names[0]));
+});
+
+test("nobody reads the list while a notification begins to show", async ({ browser }) => {
+  // Chrome can lose the notification then. It happened when a page out of sight heard of the call at the same moment.
+  const { alice, bob, device, names, screen } = await ready(browser);
+  const { mute } = await line(bob);
+  await expect(status(bob)).toHaveText("Call alerts are on.");
+  mute();
+  const worker = await screen.running();
+  const reads = (where: Page | Worker): Promise<number> => (where as Page).evaluate(() => (self as any).reads);
+  for (const where of [bob, worker]) {
+    await (where as Page).evaluate(() => {
+      const read = ServiceWorkerRegistration.prototype.getNotifications;
+      (self as any).reads = 0;
+      ServiceWorkerRegistration.prototype.getNotifications = function (...what) {
+        (self as any).reads++;
+        return read.apply(this, what);
+      };
+    });
+  }
+  await worker.evaluate(() => {
+    const worker = self as any;
+    const show = worker.registration.showNotification.bind(worker.registration);
+    worker.registration.showNotification = async (...what: any[]) => {
+      await new Promise((resolve) => (worker.goOn = resolve));
+      return show(...what);
+    };
+  });
+  await hide(bob, true);
+  const ring = await rings(alice, device);
+  await screen.send(ring);
+  await waits(worker);
+  const before = await reads(worker);
+  await screen.send({ ...ring, call: "ANOTHER" });
+  await look(bob);
+  await expect(button(bob, "Answer")).toBeVisible(); // that does not wait for the notifications
+  expect(await reads(bob)).toBe(0);
+  expect(await reads(worker)).toBe(before);
+  await goesOn(worker);
+  await expect.poll(() => reads(worker)).toBe(before + 1);
+  await waits(worker);
+  await goesOn(worker);
+  await expect.poll(screen.shown).toEqual(expect.arrayContaining(calling(names[0])));
 });
 
 test("a page in front rings itself, unless the browser keeps it silent", async ({ browser }) => {

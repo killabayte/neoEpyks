@@ -20,7 +20,12 @@ const alone = <T>(act: () => Promise<T>): Promise<T> => navigator.locks.request(
 const chosen = async () => (await caches.match("/choice"))?.text();
 const choose = async (device: string) => (await caches.open("alerts")).put("/choice", new Response(device));
 
-const notifications = async () => await (await registration())?.getNotifications() ?? [];
+/**
+ * What is shown now. Chrome can lose a notification when somebody asks for the list in the moment that it begins to show it, so the
+ * worker and the pages take turns. But a home does not wait long for that.
+ */
+const notifications = async () => !supported ? [] : navigator.locks.request("notifications", { signal: AbortSignal.timeout(1000) },
+  async () => await (await registration())?.getNotifications() ?? []);
 
 /** Nothing reaches this browser any more, and nothing about calls stays on its screen. Only the choice itself has to go. */
 async function dispose(): Promise<void> {
