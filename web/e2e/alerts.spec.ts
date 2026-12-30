@@ -373,6 +373,27 @@ test("a page that nobody sees leaves the notification there", async ({ browser }
   expect(await screen.shown()).toEqual(calling(names[0]));
 });
 
+test("a push message is not over before its notification is really there", async ({ browser }) => {
+  const { alice, bob, device, names, screen } = await ready(browser);
+  await bob.close();
+  await (await screen.running()).evaluate(() => {
+    const worker = self as any;
+    const wait = worker.ExtendableEvent.prototype.waitUntil;
+    worker.ExtendableEvent.prototype.waitUntil = function (what: Promise<unknown>) {
+      worker.over = what.then(() => performance.now());
+      return wait.call(this, what);
+    };
+    const show = worker.registration.showNotification.bind(worker.registration);
+    worker.registration.showNotification = async (...what: any[]) => {
+      await show(...what);
+      worker.there = performance.now();
+    };
+  });
+  await screen.deliver(await rings(alice, device));
+  expect(await screen.shown()).toEqual(calling(names[0]));
+  expect(await (await screen.running()).evaluate(async () => (await (self as any).over) - (self as any).there)).toBeGreaterThan(900);
+});
+
 test("nobody reads the list while a notification begins to show", async ({ browser }) => {
   // Chrome can lose the notification then. It happened when a page heard of the call at the same moment.
   const { alice, bob, device, names, screen } = await ready(browser);
