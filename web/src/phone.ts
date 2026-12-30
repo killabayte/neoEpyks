@@ -1,6 +1,6 @@
 import { Call } from "./call";
-import { page, patience, type Contact, type Home, type Ring } from "./household";
-import { decided } from "./alerts";
+import { page, patience, type Contact, type Home, type Press, type Ring } from "./household";
+import { decided, stands } from "./alerts";
 import { ask } from "./messages";
 
 /** "network": the call broke. "media": it never connected. "server": neod does not answer. */
@@ -54,8 +54,8 @@ export class Phone {
   problem: { contact: string; problem: Problem; beside: string | undefined; since: number } | undefined;
   /** Calls that ended here, and when the server knew it. What it said before still shows them. */
   private over = new Map<string, number>();
-  /** When this window gave up waiting for a word about its answer. An older home is no reason to ring again. */
-  private lost = 0;
+  /** The call whose answer got lost, and when this window gave it up. An older home is no reason to let it ring again. */
+  private lost: { id: string; at: number } | undefined;
   /** The last call of this window did not work. Otherwise its person hung up. */
   private failed = false;
   private attempts = 0;
@@ -77,7 +77,8 @@ export class Phone {
 
   /** A call that rings for this person, or that another window holds. */
   other({ call, asked }: Home): Ring | undefined {
-    if (!call || this.held || call.page === page || asked < Math.max(this.lost, this.over.get(call.id) ?? 0)) return undefined;
+    if (!call || this.held || call.page === page || asked < (this.over.get(call.id) ?? 0)) return undefined;
+    if (call.rings && call.id === this.lost?.id && asked < this.lost.at) return undefined;
     return call.rings && call.id === this.expired ? undefined : call;
   }
 
@@ -119,16 +120,13 @@ export class Phone {
 
   /**
    * After a press on the notification of a call. Here the microphone comes first, and it keeps ringing until that is ready. If
-   * the browser would ask, or it does not work, the person still has the green button, and their other devices the call. The
-   * press counts until a moment of Date.now().
+   * the browser would ask, or it does not work, the person still has the green button, and their other devices the call.
    */
-  async pickUp(ring: Ring, until: number): Promise<void> {
+  async pickUp(ring: Ring, press: Press): Promise<void> {
     this.forgo();
     const pick: { call?: Call } = this.pick = {};
-    document.addEventListener("visibilitychange", this.away);
-    // Meanwhile it can stop, and the person can press a button here.
-    const rings = () => !this.busy() && !document.hidden && Date.now() < until && this.seen?.id === ring.id && this.seen.rings
-      && !this.over.has(ring.id);
+    // Meanwhile it can stop, and the person can go away or press a button here.
+    const rings = () => stands(press) && !this.busy() && this.seen?.id === ring.id && this.seen.rings && !this.over.has(ring.id);
     const allowed = await microphoneAllowed();
     if (this.pick !== pick) return;
     if (!allowed || !rings()) return this.forgo();
@@ -145,7 +143,7 @@ export class Phone {
     return this.claim(held, ring, (held) => {
       held.deadline = window.setTimeout(() => {
         this.failed = true;
-        this.lost = performance.now();
+        this.lost = { id: ring.id, at: performance.now() };
         this.explain(held, "server");
       }, patience);
       this.confirm(held);
@@ -153,15 +151,9 @@ export class Phone {
   }
 
   private forgo(): void {
-    document.removeEventListener("visibilitychange", this.away);
     this.pick?.call?.leave();
     this.pick = undefined;
   }
-
-  /** Whoever goes away takes the press back, also if they return at once. */
-  private away = () => {
-    if (document.hidden) this.forgo();
-  };
 
   private async claim(held: Held, ring: Ring, unreachable: (held: Held) => void): Promise<void> {
     this.inform(held, ring);

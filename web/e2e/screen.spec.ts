@@ -387,7 +387,7 @@ test("stopping reaches the server in the end", async ({ browser }) => {
   await alice.route("**/api/calls/*/show", (route) => attempts++ < 2 ? route.abort() : route.continue());
   await button(alice, "Stop showing").click();
   await expect.poll(() => presenter(bob)).toBeUndefined();
-  expect(attempts).toBe(3);
+  expect(attempts).toBeGreaterThanOrEqual(3); // a home from before can be a reason to say it once more
 });
 
 test("a late answer does not keep a screen that was replaced", async ({ browser }) => {

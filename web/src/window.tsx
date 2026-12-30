@@ -179,7 +179,7 @@ function Window({ home, refresh, missed }: {
     void refresh();
   };
   useEffect(() => {
-    if (home.pressed === undefined) return;
+    if (!home.pressed) return;
     show(home.call!.contact);
     void phone.pickUp(home.call!, home.pressed);
   }, [home]);

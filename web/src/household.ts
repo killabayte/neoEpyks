@@ -65,8 +65,14 @@ export interface Home {
   pushKey: string;
   /** When this window asked. What happened later is not in here. */
   asked: number;
-  /** The person has just pressed Answer in the notification of the call that rings here. It counts until this moment, as Date.now(). */
-  pressed?: number;
+  /** The person has just pressed Answer in the notification of the call that rings here. */
+  pressed?: Press;
+}
+
+/** When somebody pressed Answer in a notification, and until when that counts, both as Date.now(). See stands(). */
+export interface Press {
+  at: number;
+  until: number;
 }
 
 export interface Invitation {

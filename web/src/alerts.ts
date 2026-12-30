@@ -1,4 +1,4 @@
-import { patience, type Home, type Visit } from "./household";
+import { patience, type Home, type Press, type Visit } from "./household";
 import { language } from "./texts";
 
 /**
@@ -20,26 +20,41 @@ const alone = <T>(act: () => Promise<T>): Promise<T> => navigator.locks.request(
 const chosen = async () => (await caches.match("/choice"))?.text();
 const choose = async (device: string) => (await caches.open("alerts")).put("/choice", new Response(device));
 
-/**
- * What is shown now, or undefined if that is not known after a second: no call and no message waits longer for it. Chrome can lose a
- * notification when somebody asks for the list in the moment that it begins to show it, so the worker and the pages take turns.
- */
-function notifications(): Promise<Notification[] | undefined> {
+/** What the browser says within a second. Otherwise undefined: nobody waits longer for that. */
+function soon<T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
   const signal = AbortSignal.timeout(1000);
   const late = new Promise<undefined>((resolve) => signal.addEventListener("abort", () => resolve(undefined)));
-  const read = async () => {
-    const worker = await registration();
-    return worker ? navigator.locks.request("notifications", { signal }, () => worker.getNotifications()) : [];
-  };
-  return Promise.race([read().catch(() => undefined), late]);
+  return Promise.race([ask(signal).catch(() => undefined), late]);
 }
 
-/** Nothing reaches this browser any more, and nothing about calls stays on its screen. Only the choice itself has to go. */
+/**
+ * What is shown now. Chrome can lose a notification when somebody asks for the list in the moment that it begins to show it, so the
+ * worker and the pages take turns.
+ */
+const notifications = () => soon(async (signal) => {
+  const worker = await registration();
+  return worker ? navigator.locks.request("notifications", { signal }, () => worker.getNotifications()) : [];
+});
+
+/** Nothing reaches this browser any more, and nothing about calls stays on its screen. Only the choice itself has to go at once. */
 async function dispose(): Promise<void> {
-  // What the worker is about to show at this moment comes before that, or it names nobody.
-  await navigator.locks.request("notifications", () => caches.delete("alerts"));
-  for (const notification of await notifications() ?? []) notification.close();
-  await registration().then((worker) => worker?.pushManager.getSubscription()).then((old) => old?.unsubscribe()).catch(() => {});
+  await caches.delete("alerts");
+  const found = registration();
+  await Promise.all([
+    // Also if that takes long. But then somebody can have turned them on again, and theirs stay.
+    soon(async () => {
+      const worker = await found;
+      await navigator.locks.request("notifications", async () => {
+        const all = await worker?.getNotifications() ?? [];
+        const next = await chosen().catch(() => {});
+        for (const notification of all) if (notification.data.device !== next) notification.close();
+      });
+    }),
+    soon(async (signal) => {
+      const old = await (await found)?.pushManager.getSubscription();
+      if (!signal.aborted) await old?.unsubscribe();
+    }),
+  ]);
 }
 
 export class Alerts {
@@ -163,10 +178,12 @@ interface Named {
 
 /** The worker asks whether this page tells the person enough about a call. */
 const checks: (Named & { port: MessagePort })[] = [];
-/** The person pressed Answer in a notification, and when. It counts until a moment, and only for the next home that they see. */
-let press: Named & { at: number; until: number } | undefined;
-/** When the person last went away from this page. What they pressed before that counts no more, also if this page hears of it later. */
+/** The person pressed Answer in a notification. That counts only for the next home that they see. */
+let press: Named & Press | undefined;
+/** When the person last went away from this page. */
 let away = 0;
+/** Whoever goes away takes back what they pressed, also if they return at once, or this page hears of it only later. */
+export const stands = ({ at, until }: Press): boolean => at > away && Date.now() < until;
 /** The call for which one can hear this page ring. */
 let heard: string | undefined;
 let heed = () => {};
@@ -218,10 +235,9 @@ function sweep(all: Notification[] | undefined, which: (notification: Named) => 
 
 /**
  * Must run before the page asks for its home, because that home knows nothing about a later call. With the home it takes away the
- * notifications that this page replaces, answers the worker, and if the person just pressed Answer for the call that rings, it tells
- * until when that counts. All this is only a help. If the browser fails at it, calls and messages go on.
+ * notifications that this page replaces, answers the worker, and tells if the person just pressed Answer for the call that rings. All this is only a help. If the browser fails at it, calls and messages go on.
  */
-export async function notices(): Promise<(now: Visit) => number | undefined> {
+export async function notices(): Promise<(now: Visit) => Press | undefined> {
   const shown = document.hidden ? undefined : await notifications();
   const asked = checks.splice(0);
   const pressed = press;
@@ -238,10 +254,9 @@ export async function notices(): Promise<(now: Visit) => number | undefined> {
       // The notification of a call that is over can still say that it rings. If the page could not look, the worker replaces it.
       else check.port.postMessage(seen && (check.call === rings ? check.call === heard : shown !== undefined));
     }
-    const fits = pressed !== undefined && pressed === press && pressed.call === rings && pressed.device === home!.device
-      && pressed.at > away && Date.now() < pressed.until;
+    const fits = pressed !== undefined && pressed === press && pressed.call === rings && pressed.device === home!.device && stands(pressed);
     // It waits only for the page to come to the front.
     if (pressed === press && !(fits && document.hidden)) press = undefined;
-    return fits && !document.hidden ? pressed.until : undefined;
+    return fits && !document.hidden ? pressed : undefined;
   };
 }
