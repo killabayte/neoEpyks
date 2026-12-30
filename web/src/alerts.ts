@@ -36,19 +36,14 @@ const notifications = () => soon(async (signal) => {
   return worker ? navigator.locks.request("notifications", { signal }, () => worker.getNotifications()) : [];
 });
 
-/**
- * Nothing reaches this browser any more, and nothing about calls stays on its screen. If the worker is just showing something, that
- * comes before, and patience says how long this waits for it. agreed: what else has to work, or everything stays as it is.
- */
-async function dispose(patience?: AbortSignal, agreed = async () => true): Promise<boolean> {
-  const since = await navigator.locks.request("choice", { signal: patience }, async () => {
-    const last = await chosen().catch(() => undefined);
-    await caches.delete("alerts");
-    if (await agreed()) return Date.now();
-    if (last !== undefined) await choose(last);
-    return undefined;
-  });
-  if (since === undefined) return false;
+/** Nobody wants them here any more. If the worker is just showing something, that comes before. */
+const dispose = async () => clear(await navigator.locks.request("choice", async () => {
+  await caches.delete("alerts");
+  return Date.now();
+}));
+
+/** Nothing reaches this browser any more, and nothing about calls that was shown until then stays on its screen. */
+async function clear(since: number): Promise<void> {
   const found = registration();
   await Promise.all([
     // Also if that takes long. But then somebody can have turned them on again, and what came after that stays.
@@ -63,7 +58,6 @@ async function dispose(patience?: AbortSignal, agreed = async () => true): Promi
       if (!signal.aborted) await old?.unsubscribe();
     }),
   ]);
-  return true;
 }
 
 export class Alerts {
@@ -103,8 +97,21 @@ export class Alerts {
   });
 
   turnOff = (): Promise<void> => this.busily(async () => {
-    const done = await alone(() => dispose(AbortSignal.timeout(1000), async () => await this.tell() === 200)).catch(() => false);
-    if (done) this.told = "";
+    const done = await alone(async () => {
+      // As a whole or not at all: while the server is asked, the worker shows nothing.
+      const since = await navigator.locks.request("choice", { signal: AbortSignal.timeout(1000) }, async () => {
+        const last = await chosen();
+        if (last !== undefined && last !== this.device) return undefined; // somebody else uses this browser now
+        await caches.delete("alerts");
+        if (await this.tell() === 200) return Date.now();
+        if (last !== undefined) await choose(last);
+        return undefined;
+      });
+      if (since === undefined) return false;
+      this.told = "";
+      await clear(since);
+      return true;
+    }).catch(() => false);
     this.show(done ? { state: "off" } : { stuck: true });
   });
 
@@ -124,11 +131,13 @@ export class Alerts {
 
   private async look(wish: boolean): Promise<AlertState> {
     const last = await chosen();
-    // Somebody else has been here, but that can also be the person after this one. The server answers only whoever is signed in
-    // now, and nobody else changes anything.
-    if (last !== this.device && (wish || last !== undefined)) {
+    // Somebody else has been here, but that can also be the person after this one. Or the page was closed while it turned them off.
+    // The server answers only whoever is signed in now, and nobody else changes anything.
+    const rest = last !== undefined
+      || !wish && await soon(async () => (await registration())?.pushManager.getSubscription());
+    if (last !== this.device && (wish || rest)) {
       if (await this.tell() !== 200) return wish ? "failed" : "off";
-      if (last !== undefined) await dispose();
+      if (rest) await dispose();
     }
     if (Notification.permission === "denied") return "blocked";
     if (Notification.permission !== "granted" || !wish && last !== this.device) return "off";
@@ -248,7 +257,7 @@ export async function notices(): Promise<(now: Visit) => Press | undefined> {
   const pressed = press;
   return (now) => {
     // Nobody is signed in here, and whoever comes next decides anew. That is later than this, see inTurn().
-    if (supported && (now === "outside" || now === "signed-out")) alone(() => dispose()).catch(() => {});
+    if (supported && (now === "outside" || now === "signed-out")) alone(dispose).catch(() => {});
     const home = typeof now === "object" ? now : undefined;
     const rings = home?.call?.rings ? home.call.id : undefined;
     const seen = home !== undefined && !document.hidden;

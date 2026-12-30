@@ -1353,6 +1353,20 @@ test("notifications are turned on and off in each browser", async ({ browser }) 
   await expect(status(bob)).toHaveText("Keep this page open for calls.");
   await expect(bob.getByRole("alert")).toHaveCount(0);
   expect(await wanted()).toEqual([false, false]);
+  // The page can be closed after it has forgotten the choice and before the server has heard of it.
+  await button(bob, "Turn on call alerts").click();
+  await expect(status(bob)).toHaveText("Call alerts are on.");
+  asks.length = 0;
+  const closed = bob.waitForRequest((request) => request.url().endsWith("/api/push") && request.method() === "DELETE");
+  await bob.route("**/api/push", () => {});
+  await button(bob, "Turn off").click();
+  await closed;
+  await bob.goto("about:blank");
+  await bob.unrouteAll({ behavior: "ignoreErrors" });
+  await bob.goto(site);
+  await expect(status(bob)).toHaveText("Keep this page open for calls.");
+  await expect.poll(wanted).toEqual([false, false]);
+  expect(asks).toEqual(["DELETE", "DELETE"]);
   asks.length = 0;
   // What another person wanted in this browser does not count.
   await bob.evaluate(async () => {
@@ -1588,8 +1602,9 @@ test("whoever turns the notifications off gets none, even if the browser fails a
   await expect(button(bob, "Turn on call alerts")).toBeEnabled();
   await bob.waitForTimeout(300);
   await expect(status(bob)).toHaveText("Keep this page open for calls.");
-  expect((await kept(bob))[0]).toBeNull();
-  expect(asks).toEqual([]);
+  // The subscription could not go then, so it goes now.
+  await expect.poll(() => kept(bob)).toEqual([null, null]);
+  expect(asks).toEqual(["DELETE"]);
 
   // Or if it takes long to find what is shown. That goes later, but not what came after they were turned on again.
   const shown = () => bob.evaluate(async () => (await (await navigator.serviceWorker.getRegistration())!.getNotifications()).map(({ title }) => title));
@@ -1697,6 +1712,33 @@ test("a tab of somebody who was here before turns nothing off", async ({ browser
     await page.evaluate(() => navigator.locks.request("alerts", () => {})); // nobody is still at it
     expect(await kept(page)).toEqual(before);
   }
+});
+
+test("a tab that still shows somebody else cannot turn the notifications off", async ({ browser }) => {
+  const old = await enter(browser, invite(), "Earlier", both);
+  await subscribes(old);
+  await old.reload();
+  await button(old, "Turn on call alerts").click();
+  await expect(status(old)).toHaveText("Call alerts are on.");
+  (await line(old)).mute(); // it hears of nothing
+  await expect(status(old)).toHaveText("Call alerts are on.");
+  await forgets(old); // somebody else gets this browser
+  const page = await old.context().newPage();
+  await page.goto(invite());
+  await page.getByLabel("Your name").fill("Later");
+  await button(page, "Accept the invitation").click();
+  await expect(page.locator(".profile")).toHaveText(/Later$/);
+  await button(page, "Turn on call alerts").click();
+  await expect(status(page)).toHaveText("Call alerts are on.");
+  const before = await kept(page);
+  expect(before).toEqual([(await home(page)).device, expect.any(String)]);
+
+  await expect(old.locator(".profile")).toHaveText(/Earlier$/);
+  const asks = requests(old, "/api/push");
+  await button(old, "Turn off").click();
+  await expect(old.getByRole("alert")).toHaveText("Couldn’t turn off call alerts. Try again.");
+  expect(asks).toEqual([]); // had it asked, the choice would be gone until the answer
+  expect(await kept(page)).toEqual(before);
 });
 
 test("whoever accepts an invitation does not wait long for another tab", async ({ browser }) => {

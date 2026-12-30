@@ -18,9 +18,9 @@ type hush struct {
 	until time.Time // no browser needs it afterwards
 }
 
-// settles is for how long a push service may be wrong about a new address. For a second or two Google says of some that they are
-// gone, and after that they work.
-var settles = time.Minute
+// settles is for how long a push service may be wrong about a new address. In the first ten seconds Google says of some, now and
+// then, that they are gone, and after that they work. again is the pause before the next attempt.
+var settles, again = time.Minute, 5 * time.Second
 
 type freshAddress struct {
 	endpoint string
@@ -69,6 +69,9 @@ func (p people) tell(account, call, what string, until time.Time, meant func(sto
 		err := p.push.Send(browser, message, until, func(err error) {
 			if errors.Is(err, push.ErrGone) && p.settled(browser) {
 				err = p.store.Forget(browser)
+			} else if errors.Is(err, push.ErrGone) && what != "ring" {
+				// Without this word it would go on saying there that it rings. The ringing itself is not repeated.
+				time.AfterFunc(again, func() { p.tell(account, call, what, until, func(to store.Push) bool { return to == browser }, nil) })
 			}
 			if err != nil {
 				log.Printf("push: %v", err)

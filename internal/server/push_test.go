@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -503,6 +504,29 @@ func TestANewAddressCannotBeGone(t *testing.T) {
 	}
 	if code := h.puts("b2", address, true); code != 200 {
 		t.Errorf("a kept address: %d", code)
+	}
+}
+
+func TestTheEndReachesANewAddress(t *testing.T) {
+	before := again
+	t.Cleanup(func() { again = before })
+	again = 20 * time.Millisecond
+	h := newHousehold(t, "a1", "b2")
+	var asked atomic.Int32
+	h.pushes.Answers = func(string) (int, http.Header) {
+		if n := asked.Add(1); n == 2 || n == 3 {
+			return 410, nil
+		}
+		return 0, nil
+	}
+	h.listens("b2")
+	call, _ := h.call("a1", "b2")
+	h.arrive(call.ID, "b2 ring")
+	h.act("a1", call.ID, "end")
+	h.arrive(call.ID, "b2 missed")
+	time.Sleep(3 * again)
+	if n := asked.Load(); n != 4 {
+		t.Errorf("asked %d times, want 4", n)
 	}
 }
 
