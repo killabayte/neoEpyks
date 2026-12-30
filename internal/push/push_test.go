@@ -146,6 +146,23 @@ func TestWhatDoesNotFitIsNotKeptForLater(t *testing.T) {
 	service.Arrived(1)
 }
 
+func TestAMessageThatHasWaitedIsNeededForLess(t *testing.T) {
+	service, sender := household(t)
+	browser, until := service.Subscribe("a"), time.Now().Add(2900*time.Millisecond)
+	for _, want := range []string{"2", "1"} {
+		if err := push.SendLate(sender, browser, []byte("{}"), until); err != nil {
+			t.Fatal(err)
+		}
+		if got := service.Arrived(1)[0].TTL; got != want {
+			t.Errorf("needed for %s seconds, want %s", got, want)
+		}
+		time.Sleep(time.Second)
+	}
+	if err := push.SendLate(sender, browser, []byte("{}"), until); err == nil || err.Error() != "too late" {
+		t.Errorf("%v", err)
+	}
+}
+
 func TestAPushServiceThatDoesNotAnswer(t *testing.T) {
 	service, sender := household(t)
 	release := make(chan struct{})

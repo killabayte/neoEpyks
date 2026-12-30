@@ -1,3 +1,4 @@
+import type { AlertState } from "./alerts";
 import type { Problem } from "./phone";
 
 const en = {
@@ -17,7 +18,20 @@ const en = {
   participants: "People in the call",
   redial: "Call again",
   backToConversation: "Back to the conversation",
-  ringsWhileOpen: "Calls ring only while this page is open.",
+  callAlerts: "Call alerts",
+  alerts: {
+    off: "Keep this page open for calls.",
+    starting: "Turning on call alerts…",
+    on: "Call alerts are on.",
+    blocked: "Notifications are blocked. Allow notifications for this site in your browser settings.",
+    unsupported: "This browser cannot show call alerts. Keep this page open for calls.",
+    failed: "Couldn’t turn on call alerts. Try again.",
+  } satisfies Record<AlertState, string>,
+  leaveBrowserOpen: "On Windows, leave your browser open. You can close this page.",
+  alertsOn: "Turn on call alerts",
+  alertsOff: "Turn off",
+  alertsStuck: "Couldn’t turn off call alerts. Try again.",
+  soundOn: "Turn on sound",
   missedCall: "Missed call",
   noAnswer: "No answer",
   youCancelled: "You cancelled the call",
@@ -111,7 +125,20 @@ const ru: Texts = {
   participants: "Участники звонка",
   redial: "Позвонить ещё раз",
   backToConversation: "Вернуться к\u00a0переписке",
-  ringsWhileOpen: "Звонок слышен, только пока открыта эта страница.",
+  callAlerts: "Уведомления о звонках",
+  alerts: {
+    off: "Чтобы слышать звонки, оставьте эту страницу открытой.",
+    starting: "Включаем уведомления…",
+    on: "Уведомления о звонках включены.",
+    blocked: "Уведомления заблокированы. Разрешите их для этого сайта в настройках браузера.",
+    unsupported: "В этом браузере нет уведомлений о звонках. Оставьте страницу открытой.",
+    failed: "Не удалось включить уведомления. Попробуйте ещё раз.",
+  },
+  leaveBrowserOpen: "В Windows оставьте браузер открытым. Эту страницу можно закрыть.",
+  alertsOn: "Включить уведомления о звонках",
+  alertsOff: "Выключить",
+  alertsStuck: "Не удалось выключить уведомления. Попробуйте ещё раз.",
+  soundOn: "Включить звук",
   missedCall: "Пропущенный звонок",
   noAnswer: "Нет ответа",
   youCancelled: "Вы отменили звонок",

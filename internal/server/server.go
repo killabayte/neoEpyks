@@ -10,6 +10,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/killabayte/neoEpyks/internal/media"
 	"github.com/killabayte/neoEpyks/internal/push"
@@ -26,7 +27,7 @@ func New(client fs.FS, household *store.Store, livekit *url.URL, keys media.Keys
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(client))
 	people := people{household, rand.Text(), &hub{pages: map[chan struct{}]page{}},
-		&calls{media: media.Server{Keys: keys, URL: livekit}, rooms: map[string]*call{}, active: map[string]*call{}, last: map[string]*lastCall{}}, wakes, usual}
+		&calls{media: media.Server{Keys: keys, URL: livekit}, rooms: map[string]*call{}, active: map[string]*call{}, last: map[string]*lastCall{}}, wakes, usual, &sync.Map{}}
 	mux.HandleFunc("POST /api/join", people.join)
 	mux.HandleFunc("GET /api/home", people.signedIn(people.home))
 	mux.HandleFunc("GET /api/ws", people.asDevice(people.live))

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,8 +29,14 @@ func (h *household) listens(names ...string) {
 
 func (h *household) subscribes(name string, to store.Push) int {
 	h.t.Helper()
+	return h.puts(name, to, false)
+}
+
+// puts is what a page does. kept: it already had this address.
+func (h *household) puts(name string, to store.Push, kept bool) int {
+	h.t.Helper()
 	return h.ask(name, "PUT", "/api/push", map[string]any{"endpoint": to.Endpoint,
-		"keys": map[string]any{"p256dh": to.P256dh, "auth": to.Auth}, "language": to.Language}, nil)
+		"keys": map[string]any{"p256dh": to.P256dh, "auth": to.Auth}, "language": to.Language, "kept": kept}, nil)
 }
 
 // arrive waits for the words about a call, "browser word" each, in any order.
@@ -271,7 +278,7 @@ func TestWhoeverComesOrGoesWhileItRings(t *testing.T) {
 		if browser.Device == h.who["b4"].Device {
 			browser.Auth = h.pushes.Subscribe("b4").Auth
 		}
-		if err := h.store.Subscribe(browser); err != nil {
+		if err := h.store.Subscribe(browser, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -366,13 +373,17 @@ func TestTheLastWordIsNeededForTwoMinutesAfterTheEnd(t *testing.T) {
 	why.until = time.Now().Add(10500 * time.Millisecond)
 	over <- why
 	for _, m := range h.pushes.Arrived(2) {
-		if m.Kind != "missed" || m.TTL != "10" {
+		// It can have waited a little on its way here.
+		if ttl, err := strconv.Atoi(m.TTL); err != nil || m.Kind != "missed" || ttl > 10 || ttl < int(time.Until(why.until).Seconds()) {
 			t.Errorf("%+v", m)
 		}
 	}
 }
 
 func TestAnAddressThatIsGone(t *testing.T) {
+	before := settles
+	t.Cleanup(func() { settles = before })
+	settles = 0
 	h := newPair(t)
 	there := func() string {
 		t.Helper()
@@ -445,18 +456,77 @@ func TestAnAddressThatIsGone(t *testing.T) {
 		t.Errorf("after an answer about the old address: %q", got)
 	}
 
-	call = ring(h.pushes.Subscribe("gone"))
+	gone := h.pushes.Subscribe("gone")
+	call = ring(gone)
 	eventually(t, "forgotten", func() bool { return there() == "" })
+	// The browser may still believe in it. However often it says so, it hears that it needs another one.
+	for range 2 {
+		if code := h.puts("b2", gone, true); code != 409 || there() != "" {
+			t.Errorf("a kept address that is gone: %d, %q", code, there())
+		}
+	}
 	h.act("b2", call.ID, "end")
 	h.arrive(call.ID, "b3 declined")
 
 	// A bad day of the push service is no reason to forget.
 	call = ring(busy)
 	wait("busy")
+	if code := h.puts("b2", busy, true); code != 200 {
+		t.Errorf("a kept address: %d", code)
+	}
 	h.act("b2", call.ID, "end")
 	h.arrive(call.ID, "b3 declined")
 	if got := there(); got != busy.Endpoint {
 		t.Errorf("after an error of the push service: %q", got)
+	}
+}
+
+// Google does not know every new address at once.
+func TestANewAddressCannotBeGone(t *testing.T) {
+	h := newPair(t)
+	asked := make(chan bool, 10)
+	h.pushes.Answers = func(string) (int, http.Header) {
+		asked <- true
+		return 410, nil
+	}
+	address := h.pushes.Subscribe("new")
+	if code := h.subscribes("b2", address); code != 200 {
+		t.Fatal(code)
+	}
+	for i := range 3 {
+		call, _ := h.call("a1", "b2")
+		select {
+		case <-asked:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("call %d: nobody was asked", i)
+		}
+		h.act("b2", call.ID, "end")
+	}
+	if code := h.puts("b2", address, true); code != 200 {
+		t.Errorf("a kept address: %d", code)
+	}
+}
+
+func TestTheEndReachesANewAddress(t *testing.T) {
+	before := again
+	t.Cleanup(func() { again = before })
+	again = 20 * time.Millisecond
+	h := newHousehold(t, "a1", "b2")
+	var asked atomic.Int32
+	h.pushes.Answers = func(string) (int, http.Header) {
+		if n := asked.Add(1); n == 2 || n == 3 {
+			return 410, nil
+		}
+		return 0, nil
+	}
+	h.listens("b2")
+	call, _ := h.call("a1", "b2")
+	h.arrive(call.ID, "b2 ring")
+	h.act("a1", call.ID, "end")
+	h.arrive(call.ID, "b2 missed")
+	time.Sleep(3 * again)
+	if n := asked.Load(); n != 4 {
+		t.Errorf("asked %d times, want 4", n)
 	}
 }
 

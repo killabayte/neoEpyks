@@ -4,7 +4,7 @@ import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Browser, type BrowserContext, type BrowserContextOptions, type Page, type WebSocketRoute } from "@playwright/test";
-import { db, documentTitle, keys, livekit, site, stun } from "../playwright.config";
+import { db, documentTitle, environment, livekit, site, stun } from "../playwright.config";
 
 /** Runs a command of the operator. */
 export const neod = (...args: string[]) => execFileSync("../.bin/neod", args, { encoding: "utf8" }).trim();
@@ -51,7 +51,7 @@ export function household(port: number, media = 17880) {
     address,
     /** With the file of another host it takes the place of this one. */
     start: (restored = file) => run(port, "../.bin/neod",
-      ["serve", "-db", restored, "-listen", `127.0.0.1:${port}`, "-livekit", `http://127.0.0.1:${media}`], keys),
+      ["serve", "-db", restored, "-listen", `127.0.0.1:${port}`, "-livekit", `http://127.0.0.1:${media}`], environment),
     startMedia: () => run(media, "../.bin/livekit-server", [], livekit(media)),
     invite: () => neod("invite", "-db", file, "-url", address),
   };

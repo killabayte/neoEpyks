@@ -28,8 +28,9 @@ func (s *Store) PushKeys(draw func() (PushKeys, error)) (keys PushKeys, err erro
 }
 
 // Subscribe keeps the one address of a device. A browser has the same one for everybody who uses it, so it belongs to whoever
-// is signed in there now. That the other keys are the same proves that this is the same browser.
-func (s *Store) Subscribe(p Push) error {
+// is signed in there now. That the other keys are the same proves that this is the same browser. kept: only if the
+// device has this address already.
+func (s *Store) Subscribe(p Push, kept bool) error {
 	return s.write(func(tx *sql.Tx) error {
 		// Somebody may have revoked the device since the request came in.
 		err := tx.QueryRow("SELECT id FROM devices WHERE id = ? AND revoked_at IS NULL", p.Device).Scan(&p.Device)
@@ -37,6 +38,12 @@ func (s *Store) Subscribe(p Push) error {
 			return ErrNoDevice
 		} else if err != nil {
 			return err
+		}
+		var known bool
+		if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM pushes WHERE device_id = ? AND endpoint = ?)", p.Device, p.Endpoint).Scan(&known); err != nil {
+			return err
+		} else if kept && !known {
+			return ErrConflict
 		}
 		if _, err := tx.Exec("DELETE FROM pushes WHERE device_id = ? OR endpoint = ? AND p256dh = ? AND auth = ?",
 			p.Device, p.Endpoint, p.P256dh, p.Auth); err != nil {

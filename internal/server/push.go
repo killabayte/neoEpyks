@@ -18,6 +18,22 @@ type hush struct {
 	until time.Time // no browser needs it afterwards
 }
 
+// settles is for how long a push service may be wrong about a new address. In the first ten seconds Google says of some, now and
+// then, that they are gone, and after that they work. again is the pause before the next attempt.
+var settles, again = time.Minute, 5 * time.Second
+
+type freshAddress struct {
+	endpoint string
+	since    time.Time
+}
+
+// settled tells whether one can believe that an address is gone.
+func (p people) settled(to store.Push) bool {
+	last, _ := p.fresh.Load(to.Device)
+	fresh, _ := last.(freshAddress)
+	return fresh.endpoint != to.Endpoint || time.Since(fresh.since) >= settles
+}
+
 // quiet ends the ringing for a person. It happens once in a call.
 func (s *side) quiet(what, by string) {
 	s.over <- hush{what, by, time.Now().Add(2 * time.Minute)}
@@ -51,8 +67,11 @@ func (p people) tell(account, call, what string, until time.Time, meant func(sto
 			continue
 		}
 		err := p.push.Send(browser, message, until, func(err error) {
-			if errors.Is(err, push.ErrGone) {
+			if errors.Is(err, push.ErrGone) && p.settled(browser) {
 				err = p.store.Forget(browser)
+			} else if errors.Is(err, push.ErrGone) && what != "ring" {
+				// Without this word it would go on saying there that it rings. The ringing itself is not repeated.
+				time.AfterFunc(again, func() { p.tell(account, call, what, until, func(to store.Push) bool { return to == browser }, nil) })
 			}
 			if err != nil {
 				log.Printf("push: %v", err)
@@ -85,12 +104,15 @@ func (p people) ringing(w http.ResponseWriter, r *http.Request, me store.Session
 	answer(w, call, err)
 }
 
-// subscribe keeps where this browser wants to hear of calls. A page repeats it at every start.
+// subscribe keeps where this browser wants to hear of calls. A page repeats it at every start, and says that it has kept the
+// address. If the server does not have it any more, the page needs a new one: the push service can have given it up, and the
+// browser may not notice.
 func (p people) subscribe(w http.ResponseWriter, r *http.Request, me store.Session) {
 	var body struct {
 		Endpoint string
 		Keys     struct{ P256dh, Auth string }
 		Language string
+		Kept     bool
 	}
 	if !read(w, r, &body) {
 		return
@@ -104,10 +126,13 @@ func (p people) subscribe(w http.ResponseWriter, r *http.Request, me store.Sessi
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		return
 	}
-	err := p.store.Subscribe(to)
+	err := p.store.Subscribe(to, body.Kept)
 	if errors.Is(err, store.ErrNoDevice) {
 		w.WriteHeader(http.StatusGone)
 		return
+	}
+	if err == nil && !body.Kept {
+		p.fresh.Store(me.Device, freshAddress{to.Endpoint, time.Now()})
 	}
 	answer(w, struct{}{}, err)
 }

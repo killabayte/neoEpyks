@@ -36,6 +36,8 @@ export interface Ring {
   caller: string;
   /** It rings for this person. */
   rings: boolean;
+  /** For how many milliseconds more, when the server wrote this. */
+  left?: number;
   /** Somebody answered. */
   answered: boolean;
   /** Which stay of a window in the call this is. Whoever takes the call from that window or ends it there names it. */
@@ -59,8 +61,18 @@ export interface Home {
   call: Ring | null;
   /** The last answered call of this browser that is over, and the window that held it. interrupted: nobody hung up. */
   lastCall: { id: string; page: string; interrupted: boolean } | null;
+  /** With this key the server signs what it sends to a closed page. */
+  pushKey: string;
   /** When this window asked. What happened later is not in here. */
   asked: number;
+  /** The person has just pressed Answer in the notification of the call that rings here. */
+  pressed?: Press;
+}
+
+/** When somebody pressed Answer in a notification, and until when that counts, both as Date.now(). See stands(). */
+export interface Press {
+  at: number;
+  until: number;
 }
 
 export interface Invitation {
@@ -77,11 +89,23 @@ export const page = random(16);
 
 export type Visit = Home | "outside" | "signed-out" | "unreachable";
 
+/**
+ * Every home renews the cookie. One that is late must not bring back who was signed in before, so nobody signs in while a home of
+ * another tab is on its way.
+ */
+function inTurn<T>(mode: LockMode, act: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const signal = AbortSignal.timeout(patience); // for the wait and the request together
+  return "locks" in navigator ? navigator.locks.request("session", { mode, signal }, () => act(signal)) : act(signal);
+}
+
 /** What this browser may see. "outside": nobody was ever signed in here. "signed-out": that ended. */
 export async function visit(): Promise<Visit> {
-  const asked = performance.now();
+  let asked = 0;
   try {
-    const response = await fetch("/api/home", { signal: AbortSignal.timeout(patience) });
+    const response = await inTurn("shared", (signal) => {
+      asked = performance.now();
+      return fetch("/api/home", { signal });
+    });
     if (response.ok) {
       const home: Omit<Home, "asked"> = await response.json();
       return { ...home, people: home.people.map((contact) => called(contact, home.me)), asked };
@@ -104,7 +128,7 @@ const session = random(32);
 export async function accept(invitation: Invitation, name: string): Promise<"in" | "refused" | "name" | "unreachable"> {
   try {
     const body = JSON.stringify({ invite: invitation.token, session, name });
-    const { ok, status } = await fetch("/api/join", { method: "POST", body });
+    const { ok, status } = await inTurn("exclusive", (signal) => fetch("/api/join", { method: "POST", body, signal }));
     if (ok) return "in";
     if (status === 410) return "refused";
     if (status === 422) return "name";

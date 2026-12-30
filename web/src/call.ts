@@ -49,6 +49,8 @@ export type CallView =
       people: Person[];
       muted: boolean;
       reconnecting: boolean;
+      /** The browser does not play the others before somebody presses something on the page. */
+      silent: boolean;
       since: number;
       screen: SharedScreen | undefined;
       myScreen: MyScreen;
@@ -317,6 +319,7 @@ export class Call {
 
   leave(): void {
     this.#over = true;
+    removeEventListener("click", this.#startSound);
     this.#microphone?.stop();
     this.#showing?.capture?.stop();
     this.#showing = undefined;
@@ -328,6 +331,12 @@ export class Call {
     this.#room = undefined;
     void room?.disconnect();
   }
+
+  /** With a press anywhere on the page the browser plays the others. If that fails, the next press tries again. */
+  #startSound = (): void => {
+    this.#room?.startAudio().catch(() => {});
+    this.#showLive(); // LiveKit has also made those audible whom nobody shall hear
+  };
 
   #listen(room: Room): void {
     const update = () => this.#showLive();
@@ -347,6 +356,12 @@ export class Call {
     room.on(RoomEvent.LocalTrackPublished, ({ source, track }) => {
       if (source !== Track.Source.Camera || !track || track.mediaStreamTrack === this.#camera?.track) return;
       room.localParticipant.unpublishTrack(track).catch(() => {});
+    });
+    // Whoever came through a notification has not touched the page yet.
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+      if (!room.canPlaybackAudio && this.#room === room) addEventListener("click", this.#startSound);
+      else removeEventListener("click", this.#startSound);
+      update();
     });
     // It does not say if it could not do that. Nobody shall believe that the others see them.
     room.on(RoomEvent.Reconnected, () => {
@@ -426,6 +441,7 @@ export class Call {
       muted: this.#microphone!.isMuted,
       // LiveKit says it of the other person long before it gives them up.
       reconnecting: room.state !== ConnectionState.Connected || !this.#isSent(this.#microphone!.mediaStreamTrack) || !group && others.some(lost),
+      silent: !room.canPlaybackAudio,
       since: this.#since,
       // When LiveKit loses somebody, the picture stands still for a while before the track is gone.
       screen: screen && lost(screen.person) ? undefined : screen,

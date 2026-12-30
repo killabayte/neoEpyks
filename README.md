@@ -69,7 +69,7 @@ Invite yourself first.
 docker compose exec neod /neod invite
 ```
 
-Open the link. Run the command again and send the second link privately to the other person. Keep both pages open and call.
+Open the link. Run the command again and send the second link privately to the other person. Keep both pages open and call. Then try [a call to a closed page](#calls-while-the-page-is-closed).
 
 While the server is running, put `docker compose exec neod /neod` in place of `neod` in the commands below.
 
@@ -158,7 +158,7 @@ If the call cannot connect, try another network, for example mobile data instead
 
 During a call, a short loss of the connection can heal by itself. The page says when it is reconnecting. Sound may be absent for a while. If the call ends, you can call again with one press.
 
-Calls ring only while the page is open, and a browser may keep a page silent until somebody has clicked in it once. A restart of the server ends all calls, without a line about them.
+A browser may keep a page silent until somebody has clicked in it once. A restart of the server ends all calls, without a line about them.
 
 **Turn on camera** shows your face to the others. It is off when a call begins, and only a press turns it on. If the browser refuses or there is no camera, the call goes on without it. While somebody shows a screen, the faces become small, so the network carries the document first.
 
@@ -168,6 +168,16 @@ Calls ring only while the page is open, and a browser may keep a page silent unt
 
 The reader can enlarge the document with the buttons, with two fingers or with Ctrl and the wheel, move it with a finger, the mouse or the scroll bars, and fill the whole screen where the browser supports it.
 
+### Calls while the page is closed
+
+**Turn on call alerts**, above the contacts, lets this browser show a notification when somebody calls and the page is closed. Every person decides this in each of their browsers. The first time it can take half a minute. neod knows the push services of Chrome, Edge and Firefox, and has been tried only with Chrome. In Safari, and so in every browser on an iPhone, the page says that it cannot show them.
+
+A press on the notification answers. If the browser may use the microphone already, that one press is enough. Otherwise the page opens and rings, and the green button answers. A browser can keep back the sound of a page that nobody has touched yet. Then the other person hears you, but you hear them only after a press on **Turn on sound**, or anywhere on the page. The notification also has a button that declines. To wipe it away declines nothing. When it stops ringing, a quiet notification takes its place: the call was missed, declined, or answered on another device. If the phone has no network at that moment and stays without it for more than two minutes, the ringing notification stays until the page is opened. A press on it then only opens the page.
+
+On Windows leave the browser open. The page can be closed. A phone decides by itself how loud a notification is, and saving power or Do Not Disturb can delay or hide it. Nobody has measured yet how well this works on a locked phone ([issue 14](https://github.com/killabayte/neoEpyks/issues/14), [how to measure it](docs/CALL_ALERTS.md)).
+
+The name of the caller can appear on the lock screen. The settings of the phone can hide it. The message that wakes the browser goes through the push service of its maker, for example Google for Chrome. It is encrypted and contains no names. The service still sees which browser gets a message, when, how large it is and from which server.
+
 ## Back up and move a household
 
 `neod backup ~/family.db` saves the household in one new file, even while the server is running. Keep it private. Anybody with the file can read the messages. Never copy the running database by hand.
@@ -176,7 +186,7 @@ To move, stop the old server before the final backup and leave it stopped. Take 
 
 Both commands use `neoepyks.db` by default. Put `-db FILE` before the name of the backup to choose another database.
 
-A restore brings back the household as it was at the time of the backup. Later messages are lost. Browsers signed out since then may be signed in again. Before starting the server, check `neod revoke` and sign them out again with `neod revoke DEVICE`. Unused invitations are cancelled.
+A restore brings back the household as it was at the time of the backup. Later messages are lost. Browsers signed out since then may be signed in again. Before starting the server, check `neod revoke` and sign them out again with `neod revoke DEVICE`. Unused invitations are cancelled. The server also forgets which browsers have call alerts, because somebody can have turned them off since the backup. They work again after everybody has opened the page once.
 
 At the same address, browsers that still have a valid session stay signed in. If the hostname changes, give each browser a new link with `neod invite -url https://NEW-HOST -account ID`. Messages still waiting in a browser stay at the old address.
 

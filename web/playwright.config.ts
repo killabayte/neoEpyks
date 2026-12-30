@@ -4,6 +4,9 @@ import { defineConfig } from "@playwright/test";
 export const site = "http://localhost:18080";
 export const keys = { LIVEKIT_API_KEY: "e2e", LIVEKIT_API_SECRET: "only-for-tests-on-this-computer-0123456789" };
 
+/** The environment of neod. What it sends to a push service ends at a port where nobody listens. */
+export const environment = { ...keys, HTTPS_PROXY: "http://127.0.0.1:9" };
+
 /** A new household for every run. */
 export const db = "../.bin/e2e/neoepyks.db";
 
@@ -28,6 +31,15 @@ logging: { level: warn }
   LIVEKIT_KEYS: `${keys.LIVEKIT_API_KEY}: ${keys.LIVEKIT_API_SECRET}`,
 });
 
+// Chrome's fake microphone beeps, so a test can measure what the other side receives.
+// The beeps do not go to the real speakers.
+// Chrome's picker cannot be operated by a test, so it chooses the tab with the document by itself.
+export const args = [
+  "--use-fake-device-for-media-stream",
+  "--mute-audio",
+  `--auto-select-tab-capture-source-by-title=${documentTitle}`,
+];
+
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
@@ -37,16 +49,7 @@ export default defineConfig({
     baseURL: site,
     channel: "chrome",
     locale: "en-US",
-    // Chrome's fake microphone beeps, so a test can measure what the other side receives.
-    // The beeps do not go to the real speakers.
-    // Chrome's picker cannot be operated by a test, so it chooses the tab with the document by itself.
-    launchOptions: {
-      args: [
-        "--use-fake-device-for-media-stream",
-        "--mute-audio",
-        `--auto-select-tab-capture-source-by-title=${documentTitle}`,
-      ],
-    },
+    launchOptions: { args },
   },
   webServer: [
     {
@@ -57,7 +60,7 @@ export default defineConfig({
     {
       command: `rm -rf ../.bin/e2e && mkdir ../.bin/e2e && ` +
         `exec ../.bin/neod serve -db ${db} -listen 127.0.0.1:18080 -livekit http://127.0.0.1:17880`,
-      env: keys,
+      env: environment,
       url: site,
     },
   ],

@@ -322,6 +322,13 @@ test("the server takes the call from a window that does not listen", async ({ br
 
 test("nobody is heard who is not in the call for the server", async ({ browser }) => {
   const [[papa, mama, brother], [, Mama]] = await family(browser);
+  // The browser of Papa plays nobody yet.
+  await papa.evaluate(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      return (window as any).plays ? play.call(this) : Promise.reject(new DOMException("not yet", "NotAllowedError"));
+    };
+  });
   await button(papa, "Call").click();
   for (const page of [mama, brother]) await button(page, "Answer").click();
   await expect(there(papa)).toHaveCount(3);
@@ -337,6 +344,14 @@ test("nobody is heard who is not in the call for the server", async ({ browser }
   await look(papa);
   await expect(people(papa).filter({ hasText: Mama })).toHaveCount(0);
   await expect.poll(silent).toEqual([false, true]);
+  // Not even for a moment when the sound begins.
+  expect(await papa.evaluate(() => {
+    (window as any).plays = true;
+    document.querySelector<HTMLButtonElement>(".unsilence")!.click();
+    return [...document.querySelectorAll("audio")].map(({ muted }) => muted).sort();
+  })).toEqual([false, true]);
+  await expect(button(papa, "Turn on sound")).toHaveCount(0);
+  expect(await silent()).toEqual([false, true]);
 });
 
 test("a screen counts only from the person whose turn it is", async ({ browser }) => {
