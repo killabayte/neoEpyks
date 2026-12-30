@@ -72,6 +72,7 @@ async function ring({ call, device, language }) {
   const { caller, group, name, left } = now;
   await show(t.calls(caller), { call, device, until: asked + left }, language, {
     body: group ? `${name ?? t.group} · ${t.press}` : t.press,
+    requireInteraction: true, // or a computer takes it away after a few seconds
     vibrate: [400, 200, 400, 200, 600],
     actions: [{ action: "answer", title: t.answer }, { action: "decline", title: t.decline }],
   });

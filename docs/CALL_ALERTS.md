@@ -11,7 +11,7 @@ How a call reaches somebody who does not have neoEpyks open, and how to find out
 
 A push service keeps the second message for two minutes. A phone that has no network for longer never gets it. Then the ringing notification stays until the page is opened or another call comes. The web has no way to give a notification an end. A press on an old one only opens the page.
 
-There is one notification with the sound of the system. It does not go on ringing like a phone call. Whether that is loud enough is one of the things to find out.
+There is one notification with the sound of the system. On a computer it asks the browser to stay on the screen until somebody presses it or the call stops ringing. It does not go on ringing like a phone call. Whether that is loud enough is one of the things to find out.
 
 ## How to measure it
 
@@ -35,6 +35,6 @@ At least 19 of 20 notifications should come within 10 seconds. That is a small s
 
 - The caller gives up, another device answers, or the same person calls again at once. Is an old ringing notification left, and for how long? Does a press on it do nothing?
 - The phone has no network when the caller gives up, and gets it back later.
-- On Windows, how long the notification stays on the screen while it rings.
+- On Windows, whether the notification stays on the screen as long as it rings.
 - Windows with the page closed, without any browser window, and with the browser fully ended, in Chrome and in Edge.
 - Do Not Disturb, a browser that was stopped in the settings of the phone, and notifications that are not allowed. Do not count these among the 20.

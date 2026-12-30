@@ -76,7 +76,7 @@ async function alerts(page: Page) {
     shown: () => desk.evaluate(async () => {
       const read = async () => (await navigator.serviceWorker.getRegistration())!.getNotifications();
       const all: Notification[] = await navigator.locks.request("notifications", read);
-      return all.map(({ title, body, silent, actions }: any) => ({ title, body, silent, actions: actions.length }));
+      return all.map(({ title, body, silent, requireInteraction: stays, actions }: any) => ({ title, body, silent, stays, actions: actions.length }));
     }),
     send,
     /** Sends a word and waits until the worker has done with it. If the worker fails at it, so does the test. */
@@ -238,8 +238,8 @@ const talking = async (...pages: Page[]) => {
   for (const page of pages) await expect(page.locator(".side > :not(.ringing) .people li")).toHaveCount(2);
 };
 
-const calling = (name: string, body = "Tap to answer.") => [{ title: `${name} is calling`, body, silent: false, actions: 2 }];
-const quiet = (title: string, body = "") => [{ title, body, silent: true, actions: 0 }];
+const calling = (name: string, body = "Tap to answer.") => [{ title: `${name} is calling`, body, silent: false, stays: true, actions: 2 }];
+const quiet = (title: string, body = "") => [{ title, body, silent: true, stays: false, actions: 0 }];
 const nameOf = async (page: Page) => (await page.locator(".profile bdi").textContent())!;
 
 /** Alice has the conversation open. Bob has turned the notifications on. */
