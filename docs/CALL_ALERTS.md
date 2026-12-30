@@ -17,6 +17,8 @@ There is one notification with the sound of the system. On a computer it asks th
 
 `neod` sends only to the push services of Chrome, Edge and Firefox. Safari, and with it every browser on an iPhone, uses one of Apple that it does not know, so an iPhone cannot be measured. So far only Chrome on a Mac has received such messages.
 
+On macOS 27, Chrome ended the helper that receives the press as soon as the notification was there, and pressing it did nothing. [`sw.js`](../web/public/sw.js) works around that. The tests cannot see such a loss, so after a change to its `push` listener press a real notification on a Mac.
+
 You need the [installation on a server](../README.md#put-it-on-a-server), a caller at a computer, and the phone in question with call alerts turned on and the microphone allowed.
 
 **20 calls to the locked phone, for every type of phone in use.** Ten in Wi-Fi and ten in mobile data. Before each one, close the page, lock the phone and leave it alone for some minutes. A few times leave it for more than an hour, because phones save more power then. Write down once the commit of neoEpyks, the model of the phone, the versions of Android and of the browser. Then for each call the network and:

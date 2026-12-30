@@ -48,7 +48,10 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("push", (event) => {
   const word = event.data.json();
   if (word.kind !== "ring") end(word.call);
-  event.waitUntil(inOrder(word.call, () => (word.kind === "ring" ? ring(word) : stop(word))));
+  const done = inOrder(word.call, () => (word.kind === "ring" ? ring(word) : stop(word)));
+  // As soon as this ends, Chrome looks for what is shown. macOS can still say that there is nothing. Then Chrome adds a notice of its
+  // own and ends the helper that gets the presses, and a press on the notification does nothing.
+  event.waitUntil(done.finally(() => new Promise((resolve) => setTimeout(resolve, 1000))));
 });
 
 // The person has answered or declined on a page of this browser, and the server tells only the others.
