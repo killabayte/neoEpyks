@@ -11,7 +11,7 @@ Decided on 27 December 2026. [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) v1.1 stays the
 | An invitation link, a name, a browser that is remembered, a list of people | Phone numbers, passwords and a public directory never come |
 | Direct text conversations with ordered history, also for someone who is offline | Files, reactions, read receipts. Group conversations were added right after the MVP ([issue 16](https://github.com/killabayte/neoEpyks/issues/16)) |
 | One-to-one voice calls: ring, answer, decline, cancel, mute, missed | Group calls ([issue 17](https://github.com/killabayte/neoEpyks/issues/17)), cameras ([issue 15](https://github.com/killabayte/neoEpyks/issues/15)) and notifications of a call while the page is closed ([issue 14](https://github.com/killabayte/neoEpyks/issues/14)) were added right after the MVP |
-| Screen sharing in either direction, one presenter at a time, with zoom and full screen. A browser without screen capture can only watch | A shared pointer, native apps |
+| Screen sharing in either direction, one presenter at a time, with zoom and full screen. A browser without screen capture can only watch | Pointing and drawing on the document ([issue 13](https://github.com/killabayte/neoEpyks/issues/13)), native apps |
 | Invite and revoke on the command line, backup and restore | Federation, agents |
 
 ## Kept from the system design now, because it is expensive to change later

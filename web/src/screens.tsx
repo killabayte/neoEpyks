@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
+import type { Board } from "./board";
 import type { Call, Person, SharedScreen } from "./call";
+import { followHand } from "./hand";
 import type { Person as Account, Contact } from "./household";
+import { hands, Overlay, Presenting, type Hands } from "./point";
 import { t } from "./texts";
 import { most, zoomable, type Zoom } from "./zoom";
 
@@ -56,7 +59,7 @@ export function Screen({ call, hangUp, contact, me, thread, toggle }: {
     case "calling":
       return <Ringing contact={contact} me={me} status={t.calling}><HangUp act={hangUp} /></Ringing>;
     case "live": {
-      const { screen, myScreen, myCamera, people } = view;
+      const { screen, myScreen, mine, myCamera, people } = view;
       const peer = people.find((person) => !person.me);
       // Two people without cameras stand side by side as large as they can.
       const gallery = !screen && (!!members || people.some((person) => person.camera));
@@ -70,6 +73,7 @@ export function Screen({ call, hangUp, contact, me, thread, toggle }: {
       const camera = filming ? t.cameraOff : t.cameraOn;
       const accountOf = ({ id, name = "", me: mine }: Person) =>
         mine ? me : members ? members.find((member) => member.id === id) ?? { id, name } : { ...contact, name };
+      const handOf = hands(members, me.id);
       const roster = (
         <ul class={screen ? "roster" : gallery ? "people gallery" : "people"} style={gallery ? grid(people.length) : undefined} role="list"
           aria-label={t.participants} tabIndex={screen && members ? 0 : undefined}>
@@ -80,7 +84,7 @@ export function Screen({ call, hangUp, contact, me, thread, toggle }: {
         <main class={thread ? "talk chatting" : "talk"}>
           <div class="side">
             <section class={screen ? "viewer" : waiting ? "call ringing" : "call"}>
-              {screen && <Shared key={screen.video.id} screen={screen} />}
+              {screen && <Shared key={screen.video.id} screen={screen} board={call.board} handOf={handOf} />}
               {document.fullscreenEnabled && <FullScreen />}
               <header class="call-info">
                 {screen ? (
@@ -88,6 +92,7 @@ export function Screen({ call, hangUp, contact, me, thread, toggle }: {
                 ) : !waiting && (
                   <h1><bdi>{members || !peer ? contact.name : peer.name}</bdi></h1>
                 )}
+                {screen && <TapHint key={screen.show} board={call.board} />}
                 <Clock since={view.since} />
                 {alone && <p role="status">{members ? t.waitingOthers : t.waiting}</p>}
                 {myScreen === "failed" && <p role="status"><Icon name="info" />{t.screenFailed}</p>}
@@ -117,6 +122,7 @@ export function Screen({ call, hangUp, contact, me, thread, toggle }: {
               {myScreen === "unsupported" && !screen && (
                 <p class="notice" role="status"><Icon name="info" />{t.screenUnsupported}</p>
               )}
+              {mine && <Presenting key={mine.show} capture={mine.capture} board={call.board} on={myScreen === "on"} handOf={handOf} />}
               {myScreen === "on" && <p class="presenting" role="status"><Icon name="share" />{t.screenOn}</p>}
               <footer class="actions">
                 <Messages open={thread !== undefined} unread={unread} toggle={toggle} />
@@ -240,17 +246,37 @@ function FullScreen() {
   );
 }
 
-function Shared({ screen }: { screen: SharedScreen }) {
+/** A finger has no cursor that would show how to point. Until its first tap this stands in place of the clock. */
+function TapHint({ board }: { board: Board }) {
+  const [done, setDone] = useState(!fingers.matches);
+  useEffect(() => done ? undefined : board.listen(() => board.cursors.has("me") && setDone(true)), [done]);
+  return done ? null : <p class="pointing">{t.pointTouch}</p>;
+}
+
+const fingers = matchMedia("(pointer: coarse)");
+
+function Shared({ screen, board, handOf }: { screen: SharedScreen; board: Board; handOf: Hands }) {
   const frame = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const zoom = useRef<Zoom>(undefined);
   const [factor, setFactor] = useState(1);
+  const [drawing, setDrawing] = useState(false);
 
   useEffect(() => {
     video.current!.srcObject = new MediaStream([screen.video]);
     zoom.current = zoomable(frame.current!, video.current!, setFactor);
-    return () => zoom.current!.stop();
+    const stop = followHand(frame.current!, video.current!, board);
+    return () => {
+      stop();
+      zoom.current!.stop();
+    };
   }, []);
+  useEffect(() => {
+    if (!drawing) return;
+    const escape = ({ key }: KeyboardEvent) => key === "Escape" && setDrawing(false);
+    addEventListener("keydown", escape);
+    return () => removeEventListener("keydown", escape);
+  }, [drawing]);
 
   // Keep the button in the tab order even when the last press reached a limit.
   const smallest = factor <= 1;
@@ -258,8 +284,9 @@ function Shared({ screen }: { screen: SharedScreen }) {
   return (
     <>
       <div class="document">
-        <div class="frame" ref={frame} tabIndex={0}>
+        <div class={drawing ? "frame drawing" : "frame"} ref={frame} tabIndex={0}>
           <video ref={video} aria-label={t.screenOf(screen.name)} autoplay muted playsInline />
+          <Overlay board={board} handOf={handOf} />
         </div>
       </div>
       <div class="tools">
@@ -274,6 +301,9 @@ function Shared({ screen }: { screen: SharedScreen }) {
         <button class="round whole" aria-label={t.whole} title={t.whole} aria-disabled={smallest}
           onClick={smallest ? undefined : () => zoom.current!.fit()}>
           <Icon name="page" />
+        </button>
+        <button class="round pencil" aria-label={t.draw} title={t.draw} aria-pressed={drawing} onClick={() => setDrawing(!drawing)}>
+          <Icon name="pencil" />
         </button>
       </div>
     </>
@@ -369,6 +399,7 @@ const paths = {
   minus: "M4 12h16",
   plus: "M4 12h16M12 4v16",
   page: "M6 3H3v4m15-4h3v4M3 17v4h3m12 0h3v-4M7.5 5.5h9v13h-9Z",
+  pencil: "M3 21l1.5-6L16 3.5a2.1 2.1 0 0 1 3 0L20.5 5a2.1 2.1 0 0 1 0 3L9 19.5 3 21ZM14 5.5l4.5 4.5M4.5 15 9 19.5",
   expand: "M14 4h6v6m0-6-6.5 6.5M10 20H4v-6m0 6 6.5-6.5",
   contract: "M14 4v6h6m-6 0 7-7M10 20v-6H4m6 0-7 7",
   voice: "M3 10v4M7.5 6v12M12 3v18M16.5 8v8M21 10v4",

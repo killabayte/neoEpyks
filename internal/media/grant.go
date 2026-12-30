@@ -41,7 +41,8 @@ type videoGrant struct {
 	CanPublishData    bool     `json:"canPublishData"`
 }
 
-// Grant lets one participant join one call, speak, and show a face and a screen in it, nothing else.
+// Grant lets one participant join one call, speak, show a face and a screen in it, and point at the screen of another, nothing
+// else. LiveKit knows no smaller right for the points than any data, so the pages check what they get.
 func (k Keys) Grant(room, participant, name string) (string, error) {
 	now := time.Now()
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims{
@@ -58,6 +59,7 @@ func (k Keys) Grant(room, participant, name string) (string, error) {
 			CanSubscribe:      true,
 			CanPublish:        true,
 			CanPublishSources: []string{"microphone", "camera", "screen_share"},
+			CanPublishData:    true,
 		},
 	}).SignedString([]byte(k.Secret))
 }

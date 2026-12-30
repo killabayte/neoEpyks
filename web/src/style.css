@@ -823,7 +823,8 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   position: absolute;
   inset: 0;
   container-type: size;
-  display: flex;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   overflow: auto;
   overscroll-behavior: contain;
   /* One finger scrolls; two fingers are handled by zoom.ts. */
@@ -839,14 +840,114 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   pointer-events: none;
 }
 
-/* zoom.ts sets the shape of the shared window and the enlargement. */
-.frame video {
-  flex: none;
+/* zoom.ts sets the shape of the shared window and the enlargement. The hands of the people lie exactly on the picture. */
+.frame > video, .frame > .overlay {
+  grid-area: 1 / 1;
   display: block;
   margin: auto;
   width: calc(var(--zoom, 1) * min(100cqw, 100cqh * var(--ratio, 1.6)));
   aspect-ratio: var(--ratio, 1.6);
 }
+.frame.drawing { touch-action: none; }
+.frame.drawing > video { cursor: crosshair; }
+
+.overlay {
+  position: relative;
+  overflow: hidden;
+  pointer-events: none;
+  forced-color-adjust: none;
+}
+.ink { position: absolute; inset: 0; width: 100%; height: 100%; }
+.trace polyline {
+  fill: none;
+  stroke: white;
+  stroke-width: 5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.trace polyline + polyline { stroke: currentColor; stroke-width: 3px; }
+/* board.ts takes the line away after the same time. */
+.trace.done { animation: erase 4s linear forwards; }
+@keyframes erase {
+  0%, 87.5% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* The tip of the arrow is the place itself. It slides to the next place until the next one is known. */
+.cursor {
+  position: absolute;
+  left: calc(var(--x) * 100%);
+  top: calc(var(--y) * 100%);
+  width: 0;
+  height: 0;
+  transition: left 50ms linear, top 50ms linear;
+}
+.cursor svg {
+  position: absolute;
+  left: -2px;
+  top: -2px;
+  fill: currentColor;
+  stroke: white;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 1px #03111c80);
+}
+.cursor bdi {
+  position: absolute;
+  left: 14px;
+  top: 21px;
+  padding: 2px 7px;
+  max-width: 112px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: white;
+  border: 1px solid white;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+  box-shadow: 0 1px 2px #03111c66;
+}
+.cursor.left bdi { left: auto; right: 4px; }
+.cursor.above bdi { top: auto; bottom: 4px; }
+
+/* What the presenter sees of it: in a small window on top of their document, or in the page. */
+.point-host { height: 100dvh; overflow: hidden; }
+.point-window {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100%;
+  overflow: hidden;
+  color: white;
+  background: linear-gradient(#01080e, #092a43 24%, #03111c);
+  box-shadow: inset 0 3px #00aff0;
+}
+.point-window:has(.point-crop:not([hidden])) { box-shadow: none; }
+.point-window > p {
+  place-self: center;
+  max-width: 22rem;
+  padding: 12px 24px;
+  text-align: center;
+  text-wrap: balance;
+  font-size: 1.25rem;
+  line-height: 1.35;
+}
+.point-crop { position: relative; grid-area: 1 / 1; overflow: hidden; background: #061928; }
+.point-crop .sheet { position: absolute; display: grid; grid-template: 100% / 100%; }
+.sheet > video, .sheet > .overlay { grid-area: 1 / 1; display: block; width: 100%; height: 100%; }
+.call > .point-window {
+  flex: none;
+  align-self: center;
+  width: min(384px, 100%);
+  height: min(168px, 32dvh);
+  margin-block: 4px;
+  border: 1px solid #00aff0;
+}
+/* While a person chooses a screen, somebody else's can still be there. */
+.viewer > .point-window { display: none; }
 
 .viewer .call-info {
   grid-area: info;
@@ -863,6 +964,8 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
 .viewer .call-info > * { flex: none; }
 .viewer .source { margin: 0; }
 .viewer .call-info time { color: #c7ecfc; }
+.viewer .pointing { margin: .15rem 0 0; color: #c7ecfc; font-size: .9rem; font-weight: 600; }
+.viewer .pointing + time { display: none; }
 .viewer .full { top: max(4px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
 .tools { grid-area: tools; justify-content: start; gap: 6px; padding-left: 12px; }
 .tools .step .icon { stroke-width: 2.5; padding: calc(var(--disc) * .21 - 2px); }
@@ -935,6 +1038,10 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .roster { margin: 0; justify-content: safe center; }
   .viewer .actions { padding: 2px 0 6px; }
 }
+@container call (640px < width < 740px) and (height > 530px) {
+  .viewer .tools { gap: 0; padding: 0; }
+  .viewer .actions { gap: 4px; }
+}
 
 /* On a lying one they stand to the left, and the controls to the right. */
 @container call (orientation: landscape) and (max-height: 530px) {
@@ -967,6 +1074,9 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   .roster .film { width: 40px; height: 40px; }
   .viewer .actions { display: grid; grid-template-columns: repeat(2, 48px); gap: 0; padding: 0; }
   .viewer .leave { grid-column: 2; }
+  /* The pencil takes the first place among them. */
+  .viewer .tools .pencil { grid-area: actions; place-self: start; margin-left: 4px; z-index: 1; }
+  .viewer .actions .messages { grid-column: 2; }
 }
 
 @media (forced-colors: active) {
@@ -974,6 +1084,7 @@ button.full .icon { background: #ffffff20; border-color: transparent; padding: c
   button[aria-disabled="true"], button[aria-disabled="true"] .icon { color: GrayText; border-color: GrayText; }
   .dots i { background: CanvasText; }
   .presenting { border-block: 2px solid CanvasText; }
+  .point-window { border: 1px solid CanvasText; }
   :focus-visible, .call :focus-visible, .viewer :focus-visible { outline-color: Highlight; }
   .document:has(:focus-visible)::after { border-color: CanvasText; }
 }

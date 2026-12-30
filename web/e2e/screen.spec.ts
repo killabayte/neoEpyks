@@ -486,6 +486,24 @@ test("a presenter whom LiveKit lost leaves no still picture", async ({ browser }
   await openDocument(alice);
   await show(alice);
   await expect(screen(bob)).toBeVisible();
+  await bob.bringToFront();
+  await button(bob, "Draw on the shared screen").click();
+  const { x, y } = (await screen(bob).boundingBox())!;
+  await bob.mouse.move(x + 50, y + 50);
+  await bob.mouse.down();
+  await bob.mouse.move(x + 150, y + 50);
+  // What Alice has on top of her document: how many lines, how many are ready, and which cursors she can see.
+  const onTop = () => alice.evaluate(() => {
+    const { document, innerWidth, innerHeight } = documentPictureInPicture.window;
+    const [lines, ready] = [".trace", ".trace.done"].map((what) => document.querySelectorAll(what).length);
+    const visible = [...document.querySelectorAll(".cursor")].map((cursor) => {
+      const { x, y } = cursor.getBoundingClientRect();
+      return x >= 0 && x <= innerWidth && y >= 0 && y <= innerHeight;
+    });
+    return { lines, ready, visible };
+  });
+  await expect(bob.locator(".trace")).toHaveCount(1);
+  await expect.poll(onTop).toEqual({ lines: 1, ready: 0, visible: [true] });
   // SignalResponse { connection_quality { updates { participant_sid, quality } } }
   const quality = (value: string) =>
     livekit!.send(Buffer.concat([Buffer.from("62150a130a0f", "hex"), Buffer.from(sid), Buffer.from(value, "hex")]));
@@ -493,8 +511,14 @@ test("a presenter whom LiveKit lost leaves no still picture", async ({ browser }
   await expect(screen(bob)).toHaveCount(0);
   await expect(bob.getByText("Reconnecting…")).toBeVisible();
   await expect(button(bob, "Show my screen")).toBeVisible();
+  await expect.poll(onTop).toMatchObject({ ready: 1, visible: [] }); // his hand has let go of it
   quality("1002"); // excellent
   await expect(screen(bob)).toBeVisible();
+  await expect(bob.locator(".trace")).toHaveCount(0); // that line went with the picture
+  await bob.mouse.up();
+  const { width, height } = (await screen(bob).boundingBox())!;
+  await bob.mouse.move(x + width - 20, y + height - 20);
+  await expect.poll(async () => (await onTop()).visible).toEqual([true]);
   await expect(bob.getByText("Reconnecting…")).toHaveCount(0);
 });
 
