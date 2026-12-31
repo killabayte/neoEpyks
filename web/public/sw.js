@@ -70,8 +70,8 @@ async function ring({ call, device, language }) {
     if (!shown.some(({ tag }) => tag === tagOf(call))) await show("neoEpyks", { call, device }, language, { body: t.look, silent: true });
     return;
   }
-  // The word that an earlier call is over can have got lost.
-  for (const notification of shown) if (notification.data.until < asked) notification.close();
+  // A person has only one call at a time, so whatever rang before this one is over. The word about that can have got lost.
+  for (const notification of shown) if (notification.data.until && notification.data.at < asked) notification.close();
   const { caller, group, name, left } = now;
   await show(t.calls(caller), { call, device, until: asked + left }, language, {
     body: group ? `${name ?? t.group} · ${t.press}` : t.press,
