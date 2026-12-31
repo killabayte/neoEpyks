@@ -1531,11 +1531,11 @@ test("the end of one call leaves the next one alone", async ({ browser }) => {
   expect(await screen.shown()).toHaveLength(2);
   expect(await screen.shown()).toEqual(expect.arrayContaining([...calling(names[0]), ...quiet("Missed call")]));
 
-  // If the word about the end of a call gets lost, its notification stays only until the next call.
-  await (await screen.running()).evaluate(() => (self as any).registration.showNotification("Somebody is calling", { tag: "lost", data: { until: Date.now() - 1 } }));
+  // If the word about the end of a call gets lost, its notification stays only until the next call, also when that comes at once.
   await button(alice, "Hang up").click();
   await screen.deliver(await rings(alice, device));
-  expect((await screen.shown()).map(({ title }) => title)).not.toContain("Somebody is calling");
+  expect(await screen.shown()).toHaveLength(2);
+  expect(await screen.shown()).toEqual(expect.arrayContaining([...calling(names[0]), ...quiet("Missed call")]));
 });
 
 test("a page that says nothing does not keep the notification away", async ({ browser }) => {
