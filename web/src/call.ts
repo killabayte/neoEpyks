@@ -13,6 +13,7 @@ import {
   type Participant,
   type RemoteTrack,
 } from "livekit-client";
+import { Board } from "./board";
 import { random } from "./household";
 
 export interface Person {
@@ -31,6 +32,8 @@ export interface Person {
 
 /** A screen that somebody else in the call is showing. */
 export interface SharedScreen {
+  /** The ID of this showing. */
+  show: string;
   name: string;
   video: MediaStreamTrack;
 }
@@ -54,6 +57,8 @@ export type CallView =
       since: number;
       screen: SharedScreen | undefined;
       myScreen: MyScreen;
+      /** What I show myself, also while nobody sees it yet. */
+      mine: { show: string; capture: MediaStreamTrack } | undefined;
       myCamera: MyCamera;
     };
 
@@ -97,6 +102,12 @@ export class Call {
   #choosing = false;
   #showing: Showing | undefined;
   #captureFailed = false;
+  /** What the hands of the others and my own do on the screen that this page sees, or shows itself. */
+  readonly board = new Board((message, reliable) => {
+    const room = this.#room;
+    if (room?.state !== ConnectionState.Connected) return;
+    room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(message)), { reliable, topic: "board" }).catch(() => {});
+  });
   /** One press on "Turn on camera", until the camera is off. Without a track the browser still asks. sent: LiveKit has it. */
   #camera: { track?: MediaStreamTrack; sent?: boolean } | undefined;
   #cameraFailed = false;
@@ -374,7 +385,7 @@ export class Call {
       else if (this.#room !== room) return;
       else if (source === Track.Source.Camera) this.#cameras.set(person, track);
       else if (source === Track.Source.ScreenShare) {
-        this.#screens.set(trackName, { name: nameOf(person), video: track.mediaStreamTrack, track, person });
+        this.#screens.set(trackName, { show: trackName, name: nameOf(person), video: track.mediaStreamTrack, track, person });
       }
       update();
     });
@@ -383,6 +394,16 @@ export class Call {
       if (this.#cameras.get(person) === track) this.#cameras.delete(person);
       if (this.#screens.get(trackName)?.track === track) this.#screens.delete(trackName);
       update();
+    });
+    room.on(RoomEvent.DataReceived, (data, person, _, topic) => {
+      if (topic !== "board" || !person || this.#room !== room) return;
+      const who = this.#others ? this.#others.find(({ participant }) => participant === person.identity)?.id : person.identity;
+      if (who === undefined) return;
+      try {
+        this.board.receive(who, JSON.parse(new TextDecoder().decode(data)));
+      } catch {
+        // not from a page of ours
+      }
     });
     room.on(RoomEvent.Reconnecting, () => {
       // LiveKit would show the screen again by itself later. That needs a new action of the person.
@@ -434,7 +455,11 @@ export class Call {
     const shown = watching ? this.#screens.get(this.latest) : undefined;
     // In a group it must come from the one whose turn it is.
     const from = this.#others?.find(({ id }) => id === this.#presenter)?.participant;
-    const screen = this.#others && shown?.person.identity !== from ? undefined : shown;
+    const theirs = this.#others && shown?.person.identity !== from ? undefined : shown;
+    // When LiveKit loses somebody, the picture stands still for a while before the track is gone.
+    const screen = theirs && lost(theirs.person) ? undefined : theirs;
+    const mine = this.#showing;
+    this.board.on(screen ? screen.show : mine?.mine ? mine.id : undefined);
     this.#show({
       phase: "live",
       people: group ? [...group, person(room.localParticipant)] : [room.localParticipant, ...others].map(person),
@@ -443,10 +468,10 @@ export class Call {
       reconnecting: room.state !== ConnectionState.Connected || !this.#isSent(this.#microphone!.mediaStreamTrack) || !group && others.some(lost),
       silent: !room.canPlaybackAudio,
       since: this.#since,
-      // When LiveKit loses somebody, the picture stands still for a while before the track is gone.
-      screen: screen && lost(screen.person) ? undefined : screen,
+      screen,
       myScreen: this.#showing?.mine ? "on" : this.#showing?.capture ? "asking"
         : !canCapture ? "unsupported" : this.#captureFailed ? "failed" : "off",
+      mine: mine?.capture && { show: mine.id, capture: mine.capture.mediaStreamTrack },
       myCamera: this.#camera?.track ? "on" : this.#camera ? "asking" : this.#cameraFailed ? "failed" : "off",
     });
   }

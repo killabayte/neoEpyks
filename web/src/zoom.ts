@@ -41,7 +41,7 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
   /** Enlarges the picture and brings one of its points under a point of the window. */
   const place = (next: number, point: { x: number; y: number }, x: number, y: number) => {
     factor = Math.min(most, Math.max(1, next));
-    video.style.setProperty("--zoom", String(factor));
+    frame.style.setProperty("--zoom", String(factor));
     const { left, top, width, height } = video.getBoundingClientRect();
     frame.scrollBy(left + point.x * width - x, top + point.y * height - y);
     changed(factor);
@@ -63,7 +63,7 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
   // The shared window may be resized at any time.
   const measure = () => {
     const before = video.getBoundingClientRect().width;
-    video.style.setProperty("--ratio", String(video.videoWidth / video.videoHeight));
+    frame.style.setProperty("--ratio", String(video.videoWidth / video.videoHeight));
     if (before) chosen *= video.getBoundingClientRect().width / before;
   };
   video.addEventListener("resize", measure, on);
@@ -114,16 +114,16 @@ export function zoomable(frame: HTMLElement, video: HTMLVideoElement, changed: (
     choose((pinch.factor * distance) / pinch.distance, pinch.point, x, y);
   }, on);
 
-  // A mouse takes the picture and drags it.
-  let held = { x: 0, y: 0 };
+  // A mouse takes the picture and drags it, unless it holds the pencil. Fingers scroll by themselves.
+  let held: { x: number; y: number } | undefined;
   frame.addEventListener("pointerdown", (event) => {
-    if (event.pointerType !== "mouse" || event.button !== 0 || event.target !== video) return;
+    if (event.pointerType !== "mouse" || event.button !== 0 || event.target !== video || frame.classList.contains("drawing")) return;
     held = under(event.clientX, event.clientY);
     frame.setPointerCapture(event.pointerId);
   }, on);
+  frame.addEventListener("lostpointercapture", () => (held = undefined), on);
   frame.addEventListener("pointermove", (event) => {
-    // The browser captures fingers by itself; they scroll.
-    if (event.pointerType !== "mouse" || !frame.hasPointerCapture(event.pointerId)) return;
+    if (!held) return;
     place(factor, held, event.clientX, event.clientY);
     remember();
   }, on);

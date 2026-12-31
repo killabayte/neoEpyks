@@ -168,6 +168,10 @@ A browser may keep a page silent until somebody has clicked in it once. A restar
 
 The reader can enlarge the document with the buttons, with two fingers or with Ctrl and the wheel, move it with a finger, the mouse or the scroll bars, and fill the whole screen where the browser supports it.
 
+The reader can also show a place in the document. The person who shows the screen sees the reader's mouse move over it, without a press. On a touchscreen a tap shows the place for four seconds. The button with the pencil turns drawing on and off: drag the mouse or a finger to underline or circle something. Every line fades by itself after four seconds. In a group everybody sees everybody's hand, with a name and a colour.
+
+A web page cannot draw on somebody's desktop. So the person who shows the screen sees the hands and the lines in a small window that stays on top of their document and shows the part of it around the hand. Such a window exists in Chrome, Edge and Firefox on a computer; so far it has been tried only in Chrome. Elsewhere, and after the person has closed it, the same stands in the page of the call.
+
 ### Calls while the page is closed
 
 **Turn on call alerts**, above the contacts, lets this browser show a notification when somebody calls and the page is closed. Every person decides this in each of their browsers. The first time it can take half a minute. neod knows the push services of Chrome, Edge and Firefox, and has been tried only with Chrome. In Safari, and so in every browser on an iPhone, the page says that it cannot show them.
